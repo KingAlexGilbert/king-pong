@@ -2,8 +2,7 @@ import {presenceBrowserChecks} from './presence-browser-checks.mjs';
 import assert from 'node:assert/strict';
 import {automaticServeChecks} from './automatic-serve-cases.mjs';
 import {rematchBackChecks} from './rematch-cases.mjs';
-import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
+import {staticServer, closeStaticServer} from './static-server.mjs';
 import {fileURLToPath} from 'node:url';
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare';
 import {chromium} from 'playwright';
@@ -14,16 +13,7 @@ import {chromium} from 'playwright';
 const signalingOnly = process.argv.includes('--signaling-only');
 const websocketFallback = process.argv.includes('--websocket-fallback');
 const root = new URL('../../', import.meta.url);
-const server = createServer(async (req, res) => {
-  try {
-    const path = new URL(req.url, 'http://localhost').pathname;
-    const file = new URL('.' + path + (path.endsWith('/') ? 'index.html' : ''), root);
-    if (!file.href.startsWith(root.href)) throw new Error();
-    res.setHeader('Content-Type', file.pathname.endsWith('.js') ? 'text/javascript' : 'text/html');
-    res.end(await readFile(file));
-  } catch { res.writeHead(404); res.end(); }
-});
-await new Promise(r => server.listen(0, '127.0.0.1', r));
+const server = await staticServer(root);
 const origin = `http://127.0.0.1:${server.address().port}`;
 const mf = new Miniflare(convertV4MiniflareOptions({
   modules: ['worker.js','metered-turn.js','matchmaking.js','matchmaking-contract.js','native-bridge.js','party-room.js','secure-relay.js']
@@ -154,4 +144,4 @@ try {
     candidates:lanPeer?.localDescription?.sdp.match(/a=candidate:/g)?.length || 0
   })).catch(()=>({})),errors);
   throw e;
-} finally {await browser.close();await mf.dispose();await new Promise(r=>server.close(r));}
+} finally {await browser.close();await mf.dispose();await closeStaticServer(server);}

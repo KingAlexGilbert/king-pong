@@ -1,11 +1,6 @@
 import {watchSessionShutdown, disconnectedBrowserChecks} from './presence-browser-checks.mjs';
 import assert from 'node:assert/strict';
-import {
-  createServer
-} from 'node:http';
-import {
-  readFile
-} from 'node:fs/promises';
+import {staticServer, closeStaticServer} from './static-server.mjs';
 import {
   fileURLToPath
 } from 'node:url';
@@ -19,21 +14,7 @@ import {
 
 const forceRelay = Boolean(process.env.KING_PONG_TEST_TURN_URL);
 const root = new URL('../../docs/', import.meta.url);
-const server = createServer(async (request, response) => {
-  try {
-    const path = new URL(request.url, 'http://localhost').pathname;
-    if (path.includes('..')) throw new Error();
-    const file = new URL('.' + path + (path.endsWith('/') ? 'index.html' : ''), root);
-    const data = await readFile(file);
-    response.setHeader('Content-Type', file.pathname.endsWith('.js') ? 'text/javascript' : file.pathname.endsWith(
-      '.html') ? 'text/html' : 'application/octet-stream');
-    response.end(data);
-  } catch {
-    response.writeHead(404);
-    response.end();
-  }
-});
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const server = await staticServer(root);
 const origin = `http://127.0.0.1:${server.address().port}`;
 const mf = new Miniflare(convertV4MiniflareOptions({
   modules: ['./worker-fixture.mjs', '../src/worker.js', '../src/metered-turn.js', '../src/matchmaking.js', '../src/matchmaking-contract.js', '../src/native-bridge.js', '../src/party-room.js', '../src/secure-relay.js'].map(path => ({
@@ -376,5 +357,5 @@ try {
 } finally {
   await browser.close();
   await mf.dispose();
-  await new Promise(resolve => server.close(resolve));
+  await closeStaticServer(server);
 }

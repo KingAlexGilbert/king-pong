@@ -92,14 +92,18 @@ function onlineApplyLanHostState(state) {
     rallySpawnPulseY = clamp(finiteNumber(state.ball.rallySpawnPulseY, ball.y + BALL_HALF), 0, H);
   }
   if (Array.isArray(state.hazards)) {
-    state.hazards.slice(0, 128).forEach(source => {
-      if (!source || typeof source !== "object") return;
-      const hazard = hazards.find(item => item.id === source.id);
-      if (!hazard) return;
+    // cloneHazards assigns each id from its original array index. Retain the
+    // fallback for snapshots received while a local list is reordered.
+    for (let i = 0; i < Math.min(state.hazards.length, 128); i++) {
+      const source = state.hazards[i];
+      if (!source || typeof source !== "object") continue;
+      let hazard = hazards[source.id];
+      if (hazard?.id !== source.id) hazard = hazards.find(item => item.id === source.id);
+      if (!hazard) continue;
       if (Number.isFinite(Number(source.x))) hazard.x = clamp(Number(source.x), -W, W * 2);
       if (Number.isFinite(Number(source.y))) hazard.y = clamp(Number(source.y), -H, H * 2);
       hazard.hitFlash = clamp(Math.round(Number(source.hitFlash) || 0), 0, 20);
-    });
+    }
   }
   paused = Boolean(state.paused);
   const syncedResumeCountdownMs = clamp(Number(state.resumeCountdownMs) || 0, 0, RESUME_COUNTDOWN_MS);

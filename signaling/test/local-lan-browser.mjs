@@ -4,14 +4,13 @@ import {automaticServeChecks} from './automatic-serve-cases.mjs';
 import {rematchBackChecks} from './rematch-cases.mjs';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
+import {staticServer, closeStaticServer} from './static-server.mjs';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {root} from '../../tests/helpers/game-source.mjs';
-const server=createServer(async(req,res)=>{try{const file=new URL('.'+new URL(req.url,'http://local').pathname,root);if(!file.href.startsWith(root.href))throw Error();res.setHeader('Content-Type',file.pathname.endsWith('.js')?'text/javascript':'text/html');res.end(await readFile(file));}catch{res.writeHead(404).end();}});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin=`http://127.0.0.1:${server.address().port}`;
-const browser=await chromium.launch({args:['--no-sandbox']});
+const server = await staticServer(root);
+const origin=`http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({args: ['--no-sandbox']});
 const children=[],errors=[],internet=[],sockets=[],pages=[],eventsSeen=[];let exiting=false; const controlled=process.argv.includes('--controlled-channels'); let deliveries=Promise.resolve();
 async function page(path){
  const p=await browser.newPage({viewport:{width:1280,height:900}});pages.push(p);p.on('pageerror',e=>errors.push(e.message));p.on('websocket',s=>sockets.push(s.url()));
@@ -88,4 +87,4 @@ try{
  await host.evaluate(()=>showTitleScreen());assert.equal(await host.evaluate(()=>onlineSession),null);
  assert.deepEqual(internet,[]);assert.deepEqual(sockets,[]);assert.deepEqual(errors,[]);
  console.log('PASS no HTTP/WebSocket request to any internet endpoint in LAN mode');
-}catch(e){console.log('DIAGNOSTIC',JSON.stringify({errors,events:eventsSeen.map(e=>({...e,message:e.message?{type:e.message.type}:undefined}))}));for(const p of pages)console.log(await p.evaluate(()=>({role:lanRole,status:lanLastStatus,connection:lanPeer?.connectionState,ice:lanPeer?.iceConnectionState,gathering:lanPeer?.iceGatheringState,candidates:(lanPeer?.localDescription?.sdp.match(/a=candidate/g)||[]).length,remote:!!lanPeer?.remoteDescription,flow:onlineMatchFlow?.phase})));throw e;}finally{exiting=true;for(const c of children)c.stdin.end();await browser.close();server.close();}
+}catch(e){console.log('DIAGNOSTIC',JSON.stringify({errors,events:eventsSeen.map(e=>({...e,message:e.message?{type:e.message.type}:undefined}))}));for(const p of pages)console.log(await p.evaluate(()=>({role:lanRole,status:lanLastStatus,connection:lanPeer?.connectionState,ice:lanPeer?.iceConnectionState,gathering:lanPeer?.iceGatheringState,candidates:(lanPeer?.localDescription?.sdp.match(/a=candidate/g)||[]).length,remote:!!lanPeer?.remoteDescription,flow:onlineMatchFlow?.phase})));throw e;}finally{exiting=true;for(const c of children)c.stdin.end();await browser.close();await closeStaticServer(server);}

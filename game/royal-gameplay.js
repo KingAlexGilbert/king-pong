@@ -85,7 +85,7 @@ function captureVisualShake() {
 }
 
 function mixVisualEntity(a, b, alpha) {
-  if (!a || !b || a.id !== b.id) return b;
+  if (!a || !b || a.id !== b.id || (a.x === b.x && a.y === b.y)) return b;
   return {
     ...b,
     x: lerp(a.x, b.x, alpha),
@@ -95,7 +95,8 @@ function mixVisualEntity(a, b, alpha) {
 
 function interpolateVisualState(a, b, alpha) {
   if (!a || !b || a === b || a.epoch !== b.epoch || a.key !== b.key) return b;
-  alpha = clamp(alpha, 0, 1);
+  if (alpha >= 1) return b;
+  alpha = Math.max(0, alpha);
   return {
     ...b,
     shake: {
@@ -114,8 +115,11 @@ function interpolateVisualState(a, b, alpha) {
       ...b.launch,
       remaining: lerp(a.launch.remaining, b.launch.remaining, alpha)
     } : b.launch,
-    hazards: b.hazards.map((h, i) => mixVisualEntity(a.hazards[i], h, alpha)),
-    bossBalls: b.bossBalls.map(h => mixVisualEntity(a.bossBalls.find(p => p.id === h.id), h, alpha))
+    hazards: b.hazards.length ? b.hazards.map((h, i) => mixVisualEntity(a.hazards[i], h, alpha)) : b.hazards,
+    bossBalls: b.bossBalls.length ? b.bossBalls.map((h, i) => {
+      const previous = a.bossBalls[i]?.id === h.id ? a.bossBalls[i] : a.bossBalls.find(p => p.id === h.id);
+      return mixVisualEntity(previous, h, alpha);
+    }) : b.bossBalls
   };
 }
 
@@ -172,10 +176,9 @@ function guestVisualState(now) {
 }
 
 function renderFrame(alpha, now) {
-  if (!isLanGuestActive() && (!visualCurrent || visualCurrent.epoch !== visualEpoch)) seedVisualHistory();
-  const view = isLanGuestActive() ? guestVisualState(now) : interpolateVisualState(visualPrevious, visualCurrent,
-  alpha);
-  draw(view || captureVisualState());
+  if (isLanGuestActive()) return draw(guestVisualState(now));
+  if (!visualCurrent || visualCurrent.epoch !== visualEpoch) seedVisualHistory();
+  draw(interpolateVisualState(visualPrevious, visualCurrent, alpha));
 }
 
 // A single extra ball and a single pickup bound simulation and snapshot costs.
@@ -196,6 +199,7 @@ function captureGuardHits() {
 }
 
 function interpolateGuardHits(a, b, alpha) {
+  if (!a?.left && !a?.right && !b?.left && !b?.right) return b;
   const mix = side => {
     const before = a?.[side], after = b?.[side];
     if (before?.seq !== after?.seq && alpha < 1) return before;
@@ -328,24 +332,35 @@ function updateRoyalPowerups() {
   }
 }
 
-// The host picks from a bounded deterministic sequence, then transmits the actual spot.
-// A half-second hazard sweep leaves room around moving geometry as well as static walls.
-function royalPickupSpotSafe(x, y) {
-  const bounds = visiblePlayfieldBounds(),
-    margin = ROYAL_SPAWN_MARGIN;
+// Calculate each half-second sweep once per spawn. For a stationary circle
+// the forbidden region is a disk. For a moving hazard it is a padded box.
+function pickupObstacle(h) {
+  const dx = (h.vx || 0) * 30, dy = (h.vy || 0) * 30;
+  const radius = h.type === 'circle' ? h.r : 0;
+  if (h.type === 'circle' && !dx && !dy) {
+    return {left: h.x, right: h.x, top: h.y, bottom: h.y, margin: h.r + ROYAL_SPAWN_MARGIN};
+  }
+  return {
+    left: h.x - radius + Math.min(0, dx),
+    right: h.x + (radius || h.w) + Math.max(0, dx),
+    top: h.y - radius + Math.min(0, dy),
+    bottom: h.y + (radius || h.h) + Math.max(0, dy),
+    margin: ROYAL_SPAWN_MARGIN
+  };
+}
+
+function pickupBlocked(x, y, obstacle) {
+  const dx = x - clamp(x, obstacle.left, obstacle.right);
+  const dy = y - clamp(y, obstacle.top, obstacle.bottom);
+  return Math.abs(dx) < obstacle.margin && Math.abs(dy) < obstacle.margin &&
+    Math.hypot(dx, dy) < obstacle.margin;
+}
+
+function royalPickupSpotSafe(x, y, bounds = visiblePlayfieldBounds(), obstacles = hazards.map(pickupObstacle)) {
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < ROYAL_SPAWN_X_MARGIN || x > W - ROYAL_SPAWN_X_MARGIN ||
-    y < Math.max(0, bounds.top) + margin || y > Math.min(H, bounds.bottom) - margin) return false;
-  return hazards.every(h => {
-    const travelX = (h.vx || 0) * 30,
-      travelY = (h.vy || 0) * 30;
-    const radius = h.type === 'circle' ? h.r : 0;
-    const x1 = h.x - radius + Math.min(0, travelX),
-      y1 = h.y - radius + Math.min(0, travelY);
-    const x2 = h.x + (radius || h.w) + Math.max(0, travelX),
-      y2 = h.y + (radius || h.h) + Math.max(0, travelY);
-    if (h.type === 'circle' && !travelX && !travelY) return Math.hypot(x - h.x, y - h.y) >= h.r + margin;
-    return Math.hypot(x - clamp(x, x1, x2), y - clamp(y, y1, y2)) >= margin;
-  });
+      y < Math.max(0, bounds.top) + ROYAL_SPAWN_MARGIN || y > Math.min(H, bounds.bottom) - ROYAL_SPAWN_MARGIN) return false;
+  for (const obstacle of obstacles) if (pickupBlocked(x, y, obstacle)) return false;
+  return true;
 }
 
 function findRoyalPickupSpot(type = ROYAL_TYPES[royalPickupIndex % ROYAL_TYPES.length]) {
@@ -363,24 +378,27 @@ function findRoyalPickupSpot(type = ROYAL_TYPES[royalPickupIndex % ROYAL_TYPES.l
   const split = type === 'split';
   const minX = split ? Math.max(ROYAL_SPAWN_X_MARGIN, Math.ceil(W * 0.4)) : ROYAL_SPAWN_X_MARGIN;
   const maxX = split ? Math.min(W - ROYAL_SPAWN_X_MARGIN, Math.floor(W * 0.6)) : W - ROYAL_SPAWN_X_MARGIN;
+  const obstacles = hazards.map(pickupObstacle);
   let firstSpot = null;
   for (let attempt = 0; attempt < 64; attempt++) {
     const x = Math.round(minX + random() * (maxX - minX));
     const y = Math.round(top + random() * (bottom - top));
     if (!firstSpot) firstSpot = {x, y};
-    if (royalPickupSpotSafe(x, y)) return {
-      x,
-      y
-    };
+    if (royalPickupSpotSafe(x, y, bounds, obstacles)) return {x, y};
   }
   if (split) {
     // A narrow safe gap can evade the random candidates. Find the nearest safe
     // integer position to the first candidate, without ever leaving the center band.
     let nearest = null, distance = Infinity;
     for (let y = Math.ceil(top); y <= Math.floor(bottom); y++) {
+      const dySquared = (y - firstSpot.y) ** 2;
+      if (dySquared >= distance) continue;
+      // Each obstacle is convex. If one blocks both ends it blocks this
+      // entire row. Other rows keep the same left-to-right tie breaking.
+      if (obstacles.some(o => pickupBlocked(minX, y, o) && pickupBlocked(maxX, y, o))) continue;
       for (let x = minX; x <= maxX; x++) {
-        const squared = (x - firstSpot.x) ** 2 + (y - firstSpot.y) ** 2;
-        if (squared < distance && royalPickupSpotSafe(x, y)) {
+        const squared = (x - firstSpot.x) ** 2 + dySquared;
+        if (squared < distance && royalPickupSpotSafe(x, y, bounds, obstacles)) {
           nearest = {x, y};
           distance = squared;
         }
@@ -765,6 +783,7 @@ for (const [family, profiles] of [
     });
   });
 }
+const paddleById = new Map(paddleCatalog.map(entry => [entry.id, entry]));
 const arenaCatalog = CAMPAIGNS.flatMap((campaign, c) => campaign.levels.map((level, i) => ({
   id: c * 6 + i,
   level,
@@ -799,7 +818,7 @@ let galleryGamepadDirection = 0;
 let galleryGamepadAt = 0;
 
 function validPaddleId(id) {
-  return typeof id === 'string' && paddleCatalog.some(p => p.id === id);
+  return paddleById.has(id);
 }
 
 function validArenaId(id) {
@@ -835,13 +854,13 @@ function arenaUnlocked(id) {
 
 function savedPaddle(second = false) {
   const id = saveData && saveData[second ? 'royalPaddle2' : 'royalPaddle'];
-  const entry = paddleCatalog.find(p => p.id === id);
+  const entry = paddleById.get(id);
   return entry && paddleUnlocked(entry) ? id : 'classic';
 }
 
 function selectedPaddleProfile(paddle) {
   const id = mode === 2 ? matchPaddles[paddle === left ? 'left' : 'right'] : savedPaddle();
-  return (paddleCatalog.find(p => p.id === id) || paddleCatalog[0]).profile;
+  return (paddleById.get(id) || paddleCatalog[0]).profile;
 }
 
 function initializeMatchSelections() {

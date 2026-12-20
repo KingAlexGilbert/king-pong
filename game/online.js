@@ -633,7 +633,12 @@ function onlinePaddleState(state, levelChanged) {
     // Reconcile the position the host accepted, keeping motion since that input responsive.
     y += authoritative - onlineInputs.get(state.inputSeq);
   }
-  for (const seq of onlineInputs.keys()) if (seq <= state.inputSeq) onlineInputs.delete(seq);
+  // Inputs are inserted in sequence order. Everything after the first
+  // outstanding sequence is also unacknowledged.
+  for (const seq of onlineInputs.keys()) {
+    if (!(seq <= state.inputSeq)) break;
+    onlineInputs.delete(seq);
+  }
   onlineHasState = true;
   return y;
 }

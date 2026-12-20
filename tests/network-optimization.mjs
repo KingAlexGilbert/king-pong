@@ -157,3 +157,34 @@ test('developer diagnostics start only on request, report aggregate bytes and re
   assert.equal(channel.send,originalSend);assert.equal(listener,null);
   assert.ok(!JSON.stringify(result).includes('PRIVATE_ADDRESS'));
 });
+
+test('the receive path parses once and only accepted states advance recovery', () => {
+  const h = game();
+  h.context.packet = snapshot(h);
+  h.run(readFileSync(new URL('../game/lan-messages.js', import.meta.url), 'utf8'));
+  h.run(`
+    let onlineSession = {}, onlineMatchFlow = null, onlineHasState = true;
+    let traffic = 0, presence = 0, rematches = 0, parses = 0, serializations = 0;
+    function acceptMultiplayerPresence() { return true; }
+    function acceptMultiplayerRound() { return true; }
+    function noteMultiplayerTraffic() { traffic++; }
+    function finishPresenceSnapshot() { presence++; }
+    function finishMultiplayerRematchSnapshot() { rematches++; }
+    function playGuestMultiplayerScoreCue() {}
+    lanRole = 'guest';
+    const compact = JSON.stringify(encodeOnlineWire(packet));
+    const legacy = JSON.stringify({...packet, seq: packet.seq + 1});
+    const wrong = JSON.stringify({...packet, room: 'OTHER', seq: packet.seq + 2});
+    const invalid = JSON.stringify({...packet, seq: packet.seq + 2, leftY: 'bad'});
+    const parse = JSON.parse, stringify = JSON.stringify;
+    JSON.parse = s => { parses++; return parse(s); };
+    JSON.stringify = v => { serializations++; return stringify(v); };
+    handleLanMessage(compact);
+  `);
+  assert.equal(h.run('parses'), 1);
+  assert.equal(h.run('serializations'), 0);
+  assert.equal(h.run('traffic'), 1);
+  h.run(`for (const raw of [legacy, compact, wrong, invalid, legacy, '{', 'x'.repeat(8193)]) handleLanMessage(raw);`);
+  assert.deepEqual(h.json('[traffic, presence, rematches]'), [2, 2, 2]);
+  assert.deepEqual(h.json('applied'), [h.context.packet.seq, h.context.packet.seq + 1]);
+});

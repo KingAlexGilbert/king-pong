@@ -383,7 +383,8 @@ function requestSaveTransfer(operation) {
     saveTransferMessage("");
     const message = "kingpong:save:" + operation + ":" + id + (operation === "export" ? ":" + text : "");
     if (window.KingPongSaveFiles && typeof window.KingPongSaveFiles.postMessage === "function") {
-      window.KingPongSaveFiles.postMessage(message);
+      if (!window.KingPongLanToken) throw new Error("Native save bridge is not ready");
+      window.KingPongSaveFiles.postMessage(message, window.KingPongLanToken);
     } else if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
       window.chrome.webview.postMessage(message);
     } else {

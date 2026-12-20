@@ -114,7 +114,9 @@ async function startLanQrCamera() {
       try {
         if (video.readyState >= 2 && video.videoWidth > 0) {
           const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
-          canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale);
+          const width = Math.round(video.videoWidth * scale), height = Math.round(video.videoHeight * scale);
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
           const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
           const result = jsQR(pixels.data, pixels.width, pixels.height, {inversionAttempts: 'dontInvert'});

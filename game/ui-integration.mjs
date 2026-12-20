@@ -45,7 +45,7 @@ export function synchronizeHooks(source, category, hooks) {
       'gm'
     );
     const matches = [...original.matchAll(marker)];
-	const newline = original.includes('\r\n') ? '\r\n' : '\n';
+    const newline = original.includes('\r\n') ? '\r\n' : '\n';
     if (matches.length !== bodies.length) {
       throw new Error(
         'Expected ' + bodies.length + ' ROYAL ' + category + ' hooks in ' + name + ', found ' + matches.length
@@ -58,7 +58,7 @@ export function synchronizeHooks(source, category, hooks) {
       const code = lines.map(line => indent + line.slice(margin)).join(newline);
       return indent + '/* ROYAL ' + category + ' */' + newline + code + newline + indent + '/* END ROYAL ' + category + ' */';
     });
-    source = source.slice(0, start) + updated + source.slice(end);
+    if (updated !== original) source = source.slice(0, start) + updated + source.slice(end);
   }
   return source;
 }

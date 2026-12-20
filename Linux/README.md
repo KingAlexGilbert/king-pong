@@ -9,6 +9,8 @@ This folder builds two packages:
 
 Build from a Linux folder, not directly from a ZIP or a Windows-mounted drive. Run the commands below from `Linux/`.
 
+Both builders use `stage-game.sh` to install the same game files into fresh staging directories. Edit the launcher in `src/` and regenerate `assets/index.html` from the shared game sources. The `build/` and `build-appimage/` trees are temporary.
+
 ## Build the Debian Package
 
 Install the packaging tool and run the script:

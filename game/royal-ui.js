@@ -856,12 +856,10 @@ function syncRoyalUi(force = false) {
   if (cpu.parentElement !== cpuParent) cpuParent.insertBefore(cpu, byId(menu ? 'matchModes' : 'matchSetupHint'));
   const choices = document.querySelector('.royal-selection-row');
   const ownSide = lanRole === 'guest' ? 'right' : 'left';
-  const first = paddleCatalog.find(entry => entry.id === (mode === 2 ? matchPaddles[ownSide] : savedPaddle())) ||
-    paddleCatalog[0];
+  const first = paddleById.get(mode === 2 ? matchPaddles[ownSide] : savedPaddle()) || paddleCatalog[0];
   paintRoyalChoice(byId('choosePaddleButton'), '01', online ? 'Choose your paddle' : 'Player 1 paddle', first,
   'paddle');
-  paintRoyalChoice(byId('choosePaddle2Button'), '02', 'Player 2 paddle', paddleCatalog.find(entry => entry.id ===
-    matchPaddles.right) || paddleCatalog[0], 'paddle');
+  paintRoyalChoice(byId('choosePaddle2Button'), '02', 'Player 2 paddle', paddleById.get(matchPaddles.right) || paddleCatalog[0], 'paddle');
   paintRoyalChoice(byId('chooseArenaButton'), mode === 2 && !online ? '03' : '02', 'Choose your arena', arenaCatalog[
     matchArenaId] || arenaCatalog[0], 'arena');
   byId('choosePaddle2Button').hidden = mode !== 2 || online;

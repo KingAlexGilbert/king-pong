@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
+import {staticServer, closeStaticServer} from './static-server.mjs';
 import {chromium} from 'playwright';
 import {builds,root} from '../../tests/helpers/game-source.mjs';
-const server=createServer(async(req,res)=>{try{const file=new URL('.'+new URL(req.url,'http://local').pathname,root);if(!file.href.startsWith(root.href))throw Error();res.setHeader('Content-Type',file.pathname.endsWith('.js')?'text/javascript':'text/html');res.end(await readFile(file));}catch{res.writeHead(404).end();}});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin=`http://127.0.0.1:${server.address().port}`;
+const server = await staticServer(root);
+const origin=`http://127.0.0.1:${server.address().port}`;
 const browser=await chromium.launch({args:['--no-sandbox']});
 const errors=[];
 try{
@@ -41,4 +40,4 @@ for(const [platform,path] of Object.entries(builds)) for(const [width,height,dpr
  }
  await p.close();console.log(`PASS ${platform} ${width}x${height} DPR${dpr}`);
 }assert.deepEqual(errors,[]);
-}finally{await browser.close();server.close();}
+}finally{await browser.close();await closeStaticServer(server);}

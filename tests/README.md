@@ -32,6 +32,10 @@ node tools/test.mjs release --report=release-results.json
 
 A failed check gives the runner a failed result. The console output and JSON report identify which command failed. Individual tests in this folder and `signaling/test/` can also run directly.
 
+The standard Linux CI job uses `--browser-jobs=2` to overlap independent presentation tests with network tests. The runner still serializes network suites and variants of the same script. Local runs default to one browser job. The `--kill-grace-ms` option controls the wait between termination and forced shutdown. Its default is 3,000 ms and the synthetic timeout test uses 200 ms.
+
+See [the comparison commands](../tools/README.md#checking-performance-against-an-earlier-build) to check deterministic campaign results or measure Chromium performance.
+
 ## Multiplayer and Native Tests
 
 The browser suites load the actual game pages. Some use controlled connections to reproduce disconnections and transport problems; others use normal browser networking.

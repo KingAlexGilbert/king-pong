@@ -27,8 +27,7 @@ export class MatchmakingQueue {
     return this.ctx.getWebSockets().filter(s => !s.deserializeAttachment()?.closed);
   }
 
-  alive(socket) {
-    const a = socket.deserializeAttachment();
+  alive(socket, a) {
     const seen = this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() || a.joinedAt;
     return Date.now() - seen <= LEASE_MS;
   }
@@ -37,27 +36,47 @@ export class MatchmakingQueue {
     return this.ctx.blockConcurrencyWhile(async () => {
       await this.prune();
       const ip = request.headers.get('X-Queue-IP');
-      const sockets = this.sockets();
-      if (sockets.length >= CAPACITY || sockets.filter(s => s.deserializeAttachment().ip === ip).length >= 8) {
+      const entries = this.queueEntries();
+      if (entries.length >= CAPACITY || entries.filter(({info}) => info.ip === ip).length >= 8) {
         return new Response(null, { status: 429 });
       }
       const { 0: client, 1: server } = new WebSocketPair();
       this.ctx.acceptWebSocket(server);
       server.serializeAttachment({ session: crypto.randomUUID(), ip, joinedAt: Date.now(),
         state: 'watching', preference: null, windowAt: Date.now(), count: 0 });
-      this.sendQueueState(server, this.waiting().length);
+      this.sendQueueState(server, this.waitingCount(entries));
       await this.schedule();
       return new Response(null, { status: 101, webSocket: client });
     });
   }
 
-  waiting() {
-    return this.sockets().filter(s => s.deserializeAttachment().state === 'waiting' && this.alive(s))
-      .sort((a, b) => a.deserializeAttachment().queuedAt - b.deserializeAttachment().queuedAt);
+  // Read hibernating socket metadata once per synchronous pass. Never retain
+  // the result across a reservation, cancellation or other async transition.
+  queueEntries() {
+    const entries = [];
+    for (const socket of this.ctx.getWebSockets()) {
+      const info = socket.deserializeAttachment();
+      if (info && !info.closed) entries.push({socket, info});
+    }
+    return entries;
   }
 
-  sendQueueState(socket, waiting) {
-    const a = socket.deserializeAttachment();
+  waitingCount(entries) {
+    let count = 0;
+    for (const {socket, info} of entries) {
+      if (info.state === 'waiting' && this.alive(socket, info)) count++;
+    }
+    return count;
+  }
+
+  waiting() {
+    return this.queueEntries()
+      .filter(({socket, info}) => info.state === 'waiting' && this.alive(socket, info))
+      .sort((a, b) => a.info.queuedAt - b.info.queuedAt)
+      .map(entry => entry.socket);
+  }
+
+  sendQueueState(socket, waiting, a = socket.deserializeAttachment()) {
     // Persist the last successful notification with the socket so hibernation
     // does not turn unchanged counts into broadcasts. Heartbeats/leases stay intact.
     const key = `${a.state}:${waiting}`;
@@ -68,8 +87,9 @@ export class MatchmakingQueue {
   }
 
   broadcast() {
-    const waiting = this.waiting().length;
-    for (const socket of this.sockets()) this.sendQueueState(socket, waiting);
+    const entries = this.queueEntries();
+    const waiting = this.waitingCount(entries);
+    for (const {socket, info} of entries) this.sendQueueState(socket, waiting, info);
   }
 
   async webSocketMessage(socket, raw) {
@@ -115,8 +135,8 @@ export class MatchmakingQueue {
 
   async pair() {
     const waiting = this.waiting();
-    while (waiting.length >= 2) {
-      const host = waiting.shift(), guest = waiting.shift();
+    for (let i = 0; i + 1 < waiting.length; i += 2) {
+      const host = waiting[i], guest = waiting[i + 1];
       const a = host.deserializeAttachment(), b = guest.deserializeAttachment();
       const match = { id: crypto.randomUUID(), protocol: MATCHMAKING_CONTRACT.protocol,
         arena: chooseArena(a.preference, b.preference, MATCHMAKING_CONTRACT.arenas),
@@ -166,15 +186,16 @@ export class MatchmakingQueue {
   }
 
   async prune() {
-    for (const socket of this.sockets()) {
+    for (const socket of this.ctx.getWebSockets()) {
       const a = socket.deserializeAttachment();
-      if (!this.alive(socket)) await this.remove(socket, 'connection_lost');
+      if (!a || a.closed) continue;
+      if (!this.alive(socket, a)) await this.remove(socket, 'connection_lost');
       else if (a.match && a.match.expiresAt <= Date.now()) await this.cancel(socket, 'timeout');
     }
   }
 
   async schedule() {
-    if (this.sockets().length) await this.ctx.storage.setAlarm(Date.now() + 30_000);
+    if (this.ctx.getWebSockets().some(socket => !socket.deserializeAttachment()?.closed)) await this.ctx.storage.setAlarm(Date.now() + 30_000);
     else { await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll(); }
   }
 

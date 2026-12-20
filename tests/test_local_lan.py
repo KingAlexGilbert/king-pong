@@ -42,6 +42,36 @@ class LocalLanTests(unittest.TestCase):
     def raw(self,message):
         s=socket.create_connection(('127.0.0.1',self.info['port']),timeout=2);self.peers.append(s)
         s.sendall(json.dumps(message).encode()+b'\n');return s
+    def test_partial_utf8_survives_timeout_and_coalesced_frames(self):
+        reader, writer = socket.socketpair()
+        with reader, writer:
+            peer = self.lan.Peer(reader)
+            first = '{"v":1,"text":"♛"}'.encode()
+            split = first.index(b'\xe2') + 1
+            writer.sendall(first[:split])
+            with self.assertRaises(TimeoutError):
+                peer.line(time.monotonic() + .03)
+            self.assertEqual(peer.buffer, first[:split])
+            writer.sendall(first[split:] + b'\n{"v":1,"n":2}\n')
+            self.assertEqual(peer.line(time.monotonic() + 1)['text'], '♛')
+            self.assertEqual(peer.line(time.monotonic() + 1)['n'], 2)
+
+    def test_frame_limit_includes_newline_and_resets_for_next_frame(self):
+        data = b'{"v":1}'
+        for extra in (0, 1):
+            with self.subTest(extra=extra):
+                reader, writer = socket.socketpair()
+                with reader, writer:
+                    peer = self.lan.Peer(reader)
+                    frame = data.ljust(self.lan.LIMIT - 1 + extra) + b'\n'
+                    writer.sendall(frame + data + b'\n')
+                    if extra:
+                        with self.assertRaisesRegex(ValueError, 'oversized'):
+                            peer.line(time.monotonic() + 1)
+                    else:
+                        for _ in range(2):
+                            self.assertEqual(peer.line(time.monotonic() + 1), {'v': 1})
+
     def test_real_discovery_and_two_way_signaling(self):
         q=queue.Queue();self.lan.discover(q.put,10);rooms=self.wait(q,'rooms')['rooms']
         self.assertTrue(any(r['room']==self.info['room'] for r in rooms), f"host discovery={self.info['discovery']}; discovered rooms={rooms}")
@@ -123,7 +153,7 @@ class LocalLanTests(unittest.TestCase):
         finally: bridge.close()
 
     def test_closed_room_releases_tcp_port(self):
-        self.host.close();time.sleep(.6)
+        self.host.close()
         with self.assertRaises(OSError):socket.create_connection(('127.0.0.1',self.info['port']),timeout=.5)
     def test_closed_room_releases_udp_discovery_port(self):
         self.assertTrue(self.info['discovery'], 'host must bind its discovery port')

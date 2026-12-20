@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/app-icon.png" width="128" alt="King Pong app icon">
+  <img src="Linux/assets/king-pong.png" width="128" height="128" alt="King Pong app icon">
 </p>
 
 <h1 align="center">King Pong</h1>

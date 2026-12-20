@@ -6,15 +6,6 @@ function rectsOverlap(a, b) {
   return rectsOverlapRaw(a.x, a.y, a.w, a.h, b.x, b.y, b.w, b.h);
 }
 
-function ballRect() {
-  return {
-    x: ball.x,
-    y: ball.y,
-    w: BALL_SIZE,
-    h: BALL_SIZE
-  };
-}
-
 function ballSpeed() {
   return Math.hypot(ball.vx, ball.vy);
 }

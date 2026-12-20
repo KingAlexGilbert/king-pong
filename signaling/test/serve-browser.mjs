@@ -1,20 +1,12 @@
 // Real Chromium canvas/production loop, with controlled presentation times and
 // production JSON snapshot replay. This is not a physical display or RTC test.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFile, mkdir, writeFile} from 'node:fs/promises';
+import {staticServer, closeStaticServer} from './static-server.mjs';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {builds, root} from '../../tests/helpers/game-source.mjs';
 
-const server = createServer(async (req, res) => {
-  try {
-    const file = new URL('.' + new URL(req.url, 'http://localhost').pathname, root);
-    if (!file.href.startsWith(root.href)) throw new Error();
-    res.setHeader('Content-Type', file.pathname.endsWith('.js') ? 'text/javascript' : 'text/html');
-    res.end(await readFile(file));
-  } catch { res.writeHead(404); res.end(); }
-});
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const server = await staticServer(root);
 const browser = await chromium.launch({headless: true});
 const errors = [], metrics = [], rates = [60, 120, 144, 165, 240];
 const artifacts = process.env.KING_PONG_TEST_ARTIFACTS;
@@ -210,4 +202,4 @@ try {
   assert.deepEqual(errors, []);
   if (artifacts) await writeFile(artifacts + '/browser-metrics.json', JSON.stringify(metrics, null, 2));
   console.log(`${checks} serve browser groups passed (${metrics.length} controlled runs); physical displays and RTC transport not exercised.`);
-} finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+} finally { await browser.close(); await closeStaticServer(server); }

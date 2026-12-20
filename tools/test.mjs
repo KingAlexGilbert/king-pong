@@ -12,7 +12,7 @@ const args = process.argv.slice(2);
 const group = args[0] && !args[0].startsWith('--') ? args[0] : 'standard';
 const flags = args.slice(args[0] === group ? 1 : 0);
 const permitted = new Set(['list', 'plan', 'live', 'quiet', 'fail-fast']);
-const options = new Set(['report', 'only', 'logs', 'history', 'jobs', 'browser-jobs', 'timeout-ms', 'heartbeat-ms']);
+const options = new Set(['report', 'only', 'logs', 'history', 'jobs', 'browser-jobs', 'timeout-ms', 'heartbeat-ms', 'kill-grace-ms']);
 const value = name => {
   const matches = flags.filter(flag => flag.startsWith('--' + name + '='));
   if (matches.length > 1) throw new Error('Duplicate --' + name);
@@ -31,10 +31,10 @@ const integer = (name, fallback, minimum, maximum) => {
   return Number(raw);
 };
 const jobs = integer('jobs', Math.min(4, Math.max(1, availableParallelism())), 1, 32);
-// One browser by default until real repository's fixtures pass concurrent runs.
-// Enable independent presentation scripts with --browser-jobs=2 after validation.
+// Keep local browser use conservative. CI overlaps independent presentation tests.
 const browserJobs = integer('browser-jobs', 1, 1, 16);
 const timeoutMs = integer('timeout-ms', 900000, 100, 3600000);
+const killGraceMs = integer('kill-grace-ms', 3000, 100, 30000);
 const heartbeatMs = integer('heartbeat-ms', 20000, 100, 120000);
 const reportFile = value('report');
 const logOption = value('logs');
@@ -182,7 +182,7 @@ if (flags.includes('--list') || flags.includes('--plan')) {
       const terminate = signal => {
         stopProcess(proc, signal);
         if (!escalation) {
-          escalation = setTimeout(() => stopProcess(proc, 'SIGKILL'), 3000);
+          escalation = setTimeout(() => stopProcess(proc, 'SIGKILL'), killGraceMs);
           escalation.unref();
         }
       };
@@ -237,7 +237,6 @@ if (flags.includes('--list') || flags.includes('--plan')) {
   const promises = new Map();
   const browserCount = () => [...running.keys()].filter(id => suites.some(s => s.id === id && isBrowser(s))).length;
   while ((queue.length || promises.size) && !interruption) {
-    let launched = false;
     if (!(failure && (syncIdx !== -1 && allResults.some(row => row.id === 'sync' && row.exit) || failFast))) {
       for (let i = 0; i < queue.length && promises.size < jobs;) {
         const {suite, index} = queue[i];
@@ -246,7 +245,6 @@ if (flags.includes('--list') || flags.includes('--plan')) {
           i++; continue;
         }
         queue.splice(i, 1);
-        launched = true;
         for (const lock of locks) held.add(lock);
         running.set(suite.id, {start: performance.now(), terminate: () => {}});
         const promise = run(suite, index).finally(() => {

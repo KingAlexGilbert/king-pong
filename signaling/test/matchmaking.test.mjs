@@ -197,3 +197,28 @@ test('unchanged queue broadcasts stay suppressed through hibernation, failed sen
     assert.deepEqual(sent.at(-1),{type:'queue',state:'watching',waiting:0});
   } finally {globalThis.WebSocketRequestResponsePair=previous;}
 });
+
+test('a broadcast reads each attachment once and preserves FIFO ties for pairing', () => {
+  const now = Date.now();
+  const socket = (info) => ({
+    info: {joinedAt: now, state: 'waiting', queuedAt: now, ...info}, reads: 0, sent: [],
+    deserializeAttachment() { this.reads++; return {...this.info}; },
+    serializeAttachment(value) { this.info = value; },
+    send(text) { this.sent.push(JSON.parse(text)); },
+  });
+  const a = socket(), b = socket(), first = socket({queuedAt: now - 50});
+  const watcher = socket({state: 'watching'}), closed = socket({closed: true});
+  const expired = socket({joinedAt: now - 100000});
+  const all = [a, watcher, b, closed, expired, first];
+  const queue = Object.create(MatchmakingQueue.prototype);
+  queue.ctx = {getWebSockets: () => all, getWebSocketAutoResponseTimestamp: () => null};
+  queue.broadcast();
+  for (const s of all) {
+    assert.equal(s.reads, 1);
+    if (s === closed) assert.deepEqual(s.sent, []);
+    else assert.deepEqual(s.sent, [{type: 'queue', state: s.info.state, waiting: 3}]);
+  }
+  queue.broadcast();
+  assert.equal(watcher.sent.length, 1);
+  assert.deepEqual(queue.waiting(), [first, a, b]);
+});

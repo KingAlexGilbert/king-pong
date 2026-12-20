@@ -1,6 +1,10 @@
 """Security and lifecycle checks for the Linux-only loopback asset server."""
 
+from contextlib import redirect_stderr
+from io import StringIO
+from unittest.mock import patch
 import importlib.util
+import os
 from http.client import HTTPConnection
 from pathlib import Path
 import unittest
@@ -50,6 +54,22 @@ class LocalGameServerTests(unittest.TestCase):
         self.assertEqual(self.request("GET", self.path, {"Origin": "null"})[0], 404)
         self.assertEqual(self.request("GET", self.path + "?debug=1")[0], 404)
         self.assertEqual(self.request("GET", "/play/not-the-token/index.html")[0], 404)
+
+    def test_debug_logs_omit_launch_path_and_duplicate_origins_are_rejected(self):
+        output = StringIO()
+        with patch.dict(os.environ, KING_PONG_DEBUG_ONLINE="1"), redirect_stderr(output):
+            self.assertEqual(self.request("HEAD", self.path)[0], 200)
+        self.assertIn("request handled", output.getvalue())
+        self.assertNotIn(self.path.split("/")[2], output.getvalue())
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
+        try:
+            conn.putrequest("GET", self.path)
+            for _ in range(2):
+                conn.putheader("Origin", f"http://{self.host}")
+            conn.endheaders()
+            self.assertEqual(conn.getresponse().status, 404)
+        finally:
+            conn.close()
 
     def test_loopback_only_and_shutdown(self):
         self.assertEqual(self.server.httpd.server_address[0], "127.0.0.1")

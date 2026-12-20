@@ -75,7 +75,7 @@ test('signaled child is reported and later selected commands still execute',{ski
 });
 test('interruption stops later commands, drains output, records signal and terminates an unresponsive child',{skip:process.platform==='win32'},async t=>{
  for(const stuck of ['', '1']){
-  const root=fixture(t),r=await run(root,['browser','--report=report.json'],{RUNNER_WAIT:'one',RUNNER_STUCK:stuck},true);
+  const root=fixture(t),r=await run(root,['browser','--report=report.json','--kill-grace-ms=200'],{RUNNER_WAIT:'one',RUNNER_STUCK:stuck},true);
   assert.equal(r.code,130);assert.doesNotMatch(r.output,/LIVE two/);assert.match(r.output,/Test run interrupted: SIGINT/);
   assert.equal(r.output.match(/TEST SUMMARY/g).length,1);
   const row=JSON.parse(readFileSync(join(root,'report.json'))).results[0];

@@ -1,17 +1,9 @@
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFile, mkdir, writeFile} from 'node:fs/promises';
+import {staticServer, closeStaticServer} from './static-server.mjs';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {builds, root} from '../../tests/helpers/game-source.mjs';
-const server = createServer(async(req,res)=>{
-  try {
-    const file=new URL('.'+new URL(req.url,'http://localhost').pathname,root);
-    if(!file.href.startsWith(root.href)) throw new Error();
-    res.setHeader('Content-Type',file.pathname.endsWith('.js')?'text/javascript':'text/html');
-    res.end(await readFile(file));
-  } catch {res.writeHead(404);res.end();}
-});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const server = await staticServer(root);
 const origin=`http://127.0.0.1:${server.address().port}`;
 const browser=await chromium.launch({headless:true});
 const errors=[], audioMetrics=[];
@@ -147,4 +139,4 @@ try {
   if(artifacts) await writeFile(artifacts+'/audio-metrics.json',JSON.stringify(audioMetrics,null,2));
   assert.deepEqual(errors,[]);
   console.log('RESULT: 8 new presentation/audio browser groups passed; no page exceptions');
-} finally {await browser.close();await new Promise(r=>server.close(r));}
+} finally {await browser.close();await closeStaticServer(server);}

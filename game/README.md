@@ -2,15 +2,17 @@
 
 Most of King Pong's gameplay, menus and multiplayer code lives here. The browser, Android, Windows and Linux versions share the same rules and arenas, but some older game code and platform features still live inside each platform's HTML file.
 
+The shared frame loop runs the simulation at fixed steps. Collision solvers call the impact routines in each platform page to preserve platform-specific feedback. Keep packet parsing, room checks and dispatch in `lan-messages.js` so each transport follows the same validation order.
+
 ## Finding the Code
 
 If you're looking for a feature, these are good places to start:
 
 - **Campaign and opponents:** `campaign-data.js`, `paddle-profiles.js`, `cpu-config.js`, `cpu-tracking.js` and `cpu-tactics.js`.
-- **Game rules and bosses:** `royal-gameplay.js`, `royal-rules.js`, `hazard-motion.js`, `boss-integration.mjs`, `boss-tactics.js` and `boss-powerups.js`.
-- **Graphics and controls:** `arena-render.js`, `arena-perspective.js`, `touch-input.js`, `gamepad-input.js` and `royal-ui.js`.
+- **Game rules and bosses:** `royal-gameplay.js`, `royal-rules.js`, `hazard-motion.js`, `hazard-collisions.js`, `boss-integration.mjs`, `boss-tactics.js` and `boss-powerups.js`.
+- **Graphics and controls:** `frame-loop.js`, `arena-render.js`, `arena-perspective.js`, `touch-input.js`, `gamepad-input.js` and `royal-ui.js`.
 - **Online multiplayer:** `online.js`, `online-engine.js`, `online-wire.js`, `matchmaking.js`, `secure-crypto.js` and `secure-transport.js`.
-- **Connections and rooms:** `multiplayer-presence.js`, `multiplayer-safety.js`, `approval-pairing.js`, `local-lan.js`, `lan-qr.js` and `multiplayer-rematch.js`.
+- **Connections and rooms:** `multiplayer-presence.js`, `multiplayer-safety.js`, `approval-pairing.js`, `local-lan.js`, `lan-messages.js`, `lan-qr.js` and `multiplayer-rematch.js`.
 - **Saves and options:** `save-transfer.js`, `player-preferences.js`, `level-select.js` and the localization files.
 
 These files work together. For example, `cpu-tactics.js` handles decisions while `cpu-config.js` keeps the difficulty settings. The campaign gets harder as you progress, and Custom Game lets you adjust CPU intelligence separately from speed.

@@ -13,15 +13,15 @@ const ONLINE_WIRE_FIELDS = Object.freeze({
 
 function encodeOnlineWire(m) {
   const pack = (kind, value) => value === null ? null : ONLINE_WIRE_FIELDS[kind].map(k => value[k]);
-  const head = ['kp', ONLINE_WIRE_VERSION, m.type === 'input' ? 'i' : 's', m.room, m.seq];
   if (m.type === 'input') {
-    const input = onlineRematchReady ? [...head, m.axis, m.targetY, m.round] : [...head, m.axis, m.targetY];
+    const input = ['kp', ONLINE_WIRE_VERSION, 'i', m.room, m.seq, m.axis, m.targetY];
+    if (onlineRematchReady) input.push(m.round);
     if (m.presenceEpoch !== undefined) input.push(m.presenceEpoch);
     return input;
   }
   if (m.type !== 'state') return m;
   const r = m.royal;
-  const state = [...head, m.tick, m.inputSeq, pack('selection', m.selection), pack('rules', m.rules),
+  const state = ['kp', ONLINE_WIRE_VERSION, 's', m.room, m.seq, m.tick, m.inputSeq, pack('selection', m.selection), pack('rules', m.rules),
     [m.activeCampaign, m.levelIndex, m.leftY, m.rightY, m.leftScore, m.rightScore], pack('ball', m.ball),
     [m.paused, m.waitingForServe, m.gameOver, m.levelCleared, m.campaignCleared], m.resumeCountdownMs,
     [r.rally, r.rush, pack('split', r.split), pack('pickup', r.pickup), [r.guards.left, r.guards.right],
@@ -54,7 +54,9 @@ function decodeOnlineWire(a) {
     if (nullable && value === null) return null;
     const fields = ONLINE_WIRE_FIELDS[kind];
     if (!tuple(value, fields.length)) { valid = false; return null; }
-    return Object.fromEntries(fields.map((k, i) => [k, value[i]]));
+    const result = {};
+    for (let i = 0; i < fields.length; i++) result[fields[i]] = value[i];
+    return result;
   };
   const p = a[9], flags = a[11], r = a[13];
   Object.assign(m, {type: 'state', tick: a[5], inputSeq: a[6], selection: unpack('selection', a[7]),

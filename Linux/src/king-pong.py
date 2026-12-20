@@ -13,7 +13,7 @@ import time
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urldefrag, urlsplit
+from urllib.parse import urldefrag
 
 SAFE_RENDERER = "--safe-renderer" in sys.argv
 PROBE_ONLY = "--probe" in sys.argv
@@ -50,16 +50,15 @@ class LocalGameServer:
 
             def log_message(self, fmt, *args):
                 if os.environ.get("KING_PONG_DEBUG_ONLINE") == "1":
-                    print("King Pong loopback: " + (fmt % args), file=sys.stderr)
+                    # The URL contains the per-launch token. Keep it out of logs.
+                    print("King Pong loopback request handled", file=sys.stderr)
 
             def handle_game_request(self, include_body):
                 expected_host = f"127.0.0.1:{self.server.server_port}"
                 hosts = self.headers.get_all("Host", [])
-                # Reject DNS rebinding and hostile requests from another origin.
-                if (hosts != [expected_host]
-                        or self.headers.get("Origin") not in (None, f"http://{expected_host}")
-                        or urlsplit(self.path).path != resource_path
-                        or urlsplit(self.path).query):
+                origins = self.headers.get_all("Origin", [])
+                if (hosts != [expected_host] or origins not in ([], [f"http://{expected_host}"])
+                        or self.path != resource_path):
                     self.send_error(404)
                     return
                 self.send_response(200)

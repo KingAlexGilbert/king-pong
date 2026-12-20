@@ -1,6 +1,7 @@
 #!/bin/sh
 # Visible, logged launcher for King Pong.
 set -u
+umask 077
 
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 LOG_DIR="$STATE_HOME/king-pong"
@@ -22,7 +23,8 @@ show_error() {
 }
 
 if [ "${1:-}" = "--diagnose" ]; then
-    TMP_LOG="$LOG_FILE.tmp.$$"
+    TMP_LOG=$(mktemp "$LOG_DIR/diagnose.XXXXXXXX") || exit 1
+    trap 'rm -f "$TMP_LOG"' EXIT
     {
         echo "King Pong diagnostics"
         echo "Date: $(date -Is 2>/dev/null || date)"
@@ -37,8 +39,7 @@ if [ "${1:-}" = "--diagnose" ]; then
     } > "$TMP_LOG"
     python3 "$PY_LAUNCHER" --probe >> "$TMP_LOG" 2>&1
     status=$?
-    cat "$TMP_LOG" | tee "$LOG_FILE"
-    rm -f "$TMP_LOG"
+    tee "$LOG_FILE" < "$TMP_LOG"
     exit "$status"
 fi
 

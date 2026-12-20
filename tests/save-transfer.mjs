@@ -110,8 +110,15 @@ function harness(platform, initial = slots, bridge = true) {
   sandbox.window = sandbox;
   if (bridge) {
     const native = { postMessage: message => messages.push(message) };
-    if (platform === 'Android') sandbox.KingPongSaveFiles = native;
-    else sandbox.chrome = { webview: native };
+    if (platform === 'Android') {
+      sandbox.KingPongLanToken = 'test-page-token';
+      sandbox.KingPongSaveFiles = {
+        postMessage(message, token) {
+          assert.equal(token, 'test-page-token');
+          native.postMessage(message);
+        },
+      };
+    } else sandbox.chrome = { webview: native };
   }
   const context = vm.createContext(sandbox);
   const run = code => vm.runInContext(code, context);
@@ -177,6 +184,18 @@ function harness(platform, initial = slots, bridge = true) {
     saved() { return Array.from({ length: 3 }, (_, i) => JSON.parse(storage.getItem(prefix + i))); },
   };
 }
+
+test('Android save requests recover if the page token is still unavailable', () => {
+  const app = harness('Android');
+  app.run('window.KingPongLanToken = null');
+  app.click('import');
+  assert.equal(app.messages.length, 0);
+  assert.equal(app.run('saveTransferRequest'), null);
+  assert.equal(app.elements.get('importSavesButton').disabled, false);
+  app.run("window.KingPongLanToken = 'test-page-token'");
+  app.click('import');
+  assert.equal(app.messages.length, 1);
+});
 
 test('all builds share the transfer implementation and accessible save controls', () => {
   for (const [platform, html] of Object.entries(sources)) {

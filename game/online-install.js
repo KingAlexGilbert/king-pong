@@ -49,36 +49,6 @@ function installOnlineSupport() {
       return original(...args);
     };
   }
-  const receive = handleLanMessage;
-  window.handleLanMessage = raw => {
-    if (multiplayerDisconnect) return;
-    if (typeof raw !== 'string' || raw.length > 8192) return;
-    let message;
-    try { message = JSON.parse(raw); } catch { return; }
-    if (onlineSession && Array.isArray(message)) {
-      message = decodeOnlineWire(message);
-      if (!message) return;
-      raw = JSON.stringify(message);
-    }
-    if (onlineSession && message?.type === 'net-format') { receiveOnlineWireHello(message); return; }
-    if (message?.type === 'presence') { receiveMultiplayerPresence(message); return; }
-    if (!acceptMultiplayerPresence(message)) return;
-    if (message?.type === 'rematch') { receiveMultiplayerRematch(message); return; }
-    if (onlineSession && !acceptMultiplayerRound(message)) return;
-    // A remote legacy Retry action is not consent from the host. The host's
-    // existing mid-match Restart control remains available locally.
-    if (onlineSession && message?.type === 'action' && message.action === 'retry') return;
-    if (message?.type === 'match-setup') { receiveOnlineMatchSetup(message); return; }
-    if (onlineMatchFlowBlocksPlay() && message?.type === 'action') return;
-    const needsState = onlineMatchFlow?.configured && !onlineHasState;
-    receive(raw);
-    if (message?.type === 'state' && message.seq === lanLastStateSeq) {
-      finishPresenceSnapshot(message); finishMultiplayerRematchSnapshot(); noteMultiplayerTraffic();
-    } else if (message?.type === 'input' && message.seq === lanLastInputSeq) noteMultiplayerTraffic();
-    // Acknowledge the first accepted snapshot immediately; no extra retry delay.
-    if (needsState && onlineHasState && lanRole === 'guest' && onlineMatchFlow)
-      sendOnlineMatchSetup('initialized', {configuration: onlineMatchFlow.configuration});
-  };
   const levelChoice = applyCustomLevelPickerChoice;
   window.applyCustomLevelPickerChoice = value => { if (!matchmakingLocked()) levelChoice(value); };
   const guestMessage = handleLanGuestMessage;

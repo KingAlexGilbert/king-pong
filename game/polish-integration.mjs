@@ -44,15 +44,6 @@ const hooks = {
   updateMusicButton: ["updateAudioControls();"],
   setMusicEnabled: ["updateGameAudioGains();"],
   lanSend: ["payload.matchRules = \"presets\";"],
-  handleLanHostMessage: ["if (!validLanInput(message)) return;"],
-  handleLanGuestMessage: [`
-    if (message.type === "rules") {
-      receiveMatchRules(message.rules);
-      return;
-    }
-  `, "if (!validLanSnapshot(message) || !validMatchRuleState(message.rules) || !validMatchScores(message)) return;",
-    "applyMatchRuleState(message.rules);"
-  ],
   sendLanState: ["sendMatchRules();", "rules: matchRulePayload(false),"],
   setMusicVolume: ["updateGameAudioGains();"],
   createDefaultSaveData: [`
@@ -91,7 +82,7 @@ export function integrateRoyalPolish(source) {
   drawSpawnRipple(view.launch, currentCampaign().accent);
 }`]]) {
     const [start, end] = functionRange(source, name);
-    source = source.slice(0, start) + code + source.slice(end);
+    if (source.slice(start, end) !== code) source = source.slice(0, start) + code + source.slice(end);
   }
   source = synchronizeHooks(source, 'POLISH', hooks);
   if (source.includes('function checkedSaveSlot(')) {

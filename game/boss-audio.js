@@ -20,9 +20,36 @@ window.KingPongBossAudioReceive=(id,base64)=>{
   bossAudio.nativeRequest=null;clearTimeout(request.timer);
   try {
     if(typeof base64!=='string' || base64.length>Math.ceil(BOSS_AUDIO_ASSET.bytes/3)*4)throw Error('audio unavailable');
-    request.resolve(Uint8Array.from(atob(base64),c=>c.charCodeAt(0)).buffer);
+    if (typeof Uint8Array.fromBase64 === 'function') {
+      request.resolve(Uint8Array.fromBase64(base64).buffer);
+    } else {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      request.resolve(bytes.buffer);
+    }
   }catch(error){request.reject(error);}
 };
+// Cap both persistent cache entries and downloads before buffering. Discard
+// short streams too, even if the final bytes of the allocation would be zero.
+async function readBossAudioResponse(response) {
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(BOSS_AUDIO_ASSET.bytes);
+  let offset = 0;
+  for (;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    if (value.byteLength > bytes.length - offset) {
+      await reader.cancel();
+      throw Error('audio size');
+    }
+    bytes.set(value, offset);
+    offset += value.byteLength;
+  }
+  if (offset !== bytes.length) throw Error('audio size');
+  return verifyBossAudio(bytes.buffer);
+}
+
 async function loadBossAudio() {
   if(window.KingPongNativeBossAudio || window.KingPongBossAudio?.load) {
     const bytes=await new Promise((resolve,reject)=>{
@@ -36,19 +63,16 @@ async function loadBossAudio() {
   let cache;
   try {
     cache=await caches.open('king-pong-optional-audio-v1');const hit=await cache.match(BOSS_AUDIO_ASSET.url);
-    if(hit){try{return await verifyBossAudio(await hit.arrayBuffer());}catch{await cache.delete(BOSS_AUDIO_ASSET.url);}}
+    if(hit){try{return await readBossAudioResponse(hit);}catch{await cache.delete(BOSS_AUDIO_ASSET.url);}}
   }catch{} // Denied/evicted storage does not prevent playback.
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
   try {
     const response=await fetch(BOSS_AUDIO_ASSET.url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
     if(!response.ok)throw Error('audio unavailable');
-    const reader=response.body.getReader(),chunks=[];let length=0;
-    for(;;){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;
-      if(length>BOSS_AUDIO_ASSET.bytes){await reader.cancel();throw Error('audio size');}chunks.push(value);}
-    const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
-    await verifyBossAudio(bytes.buffer);
-    try{await cache?.put(BOSS_AUDIO_ASSET.url,new Response(bytes,{headers:{'Content-Type':'audio/ogg'}}));}catch{}
-    return bytes.buffer;
+    const bytes = await readBossAudioResponse(response);
+    try { await cache?.put(BOSS_AUDIO_ASSET.url, new Response(bytes, {headers: {'Content-Type': 'audio/ogg'}})); }
+    catch { /* Playback still works when persistent storage is full. */ }
+    return bytes;
   }finally{clearTimeout(timer);}
 }
 function stopBossAudio() {
@@ -74,7 +98,7 @@ function syncBossAudio() {
     bossAudio.url=URL.createObjectURL(new Blob([bossAudio.bytes],{type:'audio/ogg'}));element.src=bossAudio.url;bossAudio.element=element;
     element.addEventListener('error',()=>{if(bossAudio.element!==element)return;bossAudio.failed=true;stopBossAudio();});
     element.addEventListener('playing',()=>{if(bossAudio.element!==element || !bossAudioAudible()){element.pause();return;}stopActiveMusicTones();bossAudio.active=true;});
-    element.addEventListener('waiting',()=>{bossAudio.active=false;});
+    element.addEventListener('waiting',()=>{if (bossAudio.element === element) bossAudio.active=false;});
   }
   const element=bossAudio.element;
   // Existing procedural music ducks, rather than stops, under pause/serve/results.

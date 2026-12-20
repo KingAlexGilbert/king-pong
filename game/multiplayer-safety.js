@@ -179,18 +179,6 @@ function installMultiplayerSafety() {
   const arenaKick = royalButton('arenaKick', 'Kick Player', confirmKickPrivatePlayer);
   arenaKick.hidden = true;
   byId('matchBar').prepend(arenaKick);
-  const receive = handleLanMessage;
-  window.handleLanMessage = raw => {
-    if (typeof raw === 'string' && raw.length < 8192 && isLanGuestActive()) {
-      let message; try { message = JSON.parse(raw); } catch {}
-      if (message?.type === 'room-removed' && message.room === lanRoomCode) {
-        if (onlineSession?.multiplayerEstablished) endMultiplayerSession('The host removed you from this room.');
-        else { closeLanConnection(false); onlineGameBlocked = true; paused = true; setMenusVisible(true); setLanStatus('The host removed you from this room.'); }
-        return;
-      }
-    }
-    receive(raw);
-  };
   onlineRoomInput().maxLength = 6;
   const routeLabel = document.createElement('label'); routeLabel.className = 'lan-check';
   const routeBox = document.createElement('input'); routeBox.id = 'twoPlayerRoute'; routeBox.type = 'checkbox';

@@ -24,6 +24,7 @@ local.properties
 /windows/installer exe/Output
 /Linux/dist
 /Linux/build/
+/Linux/build-appimage/
 /signaling/node_modules/
 /signaling/.wrangler/
 /signaling/.dev.vars*

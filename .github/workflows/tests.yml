@@ -76,7 +76,7 @@ jobs:
       - name: Install test browser
         run: npx playwright install --with-deps chromium
       - name: Run every standard browser regression gate
-        run: node ../tools/test.mjs browser
+        run: node ../tools/test.mjs browser --browser-jobs=2
       - name: Run extended release checks
         if: github.event_name == 'workflow_dispatch' && inputs.extended
         run: node ../tools/test.mjs extended

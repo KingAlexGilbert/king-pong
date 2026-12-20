@@ -31,3 +31,17 @@ The [test README](../tests/README.md) explains the groups, browser setup and nat
 `measure-ai.mjs` measures CPU and boss decisions under repeatable conditions. `network-diagnostics.js` supports network checks, and `test-lan-interop.py` helps test native LAN communication between platforms.
 
 These scripts are for development. They aren't part of the game distributed to players.
+
+## Checking performance against an earlier build
+
+Pass a trusted, unpacked checkout as the baseline. The simulation comparison imports JavaScript from that checkout. Use Node 24 with the browser dependencies installed in this tree.
+
+```sh
+node tools/compare-campaign.mjs ../king-pong-before
+node signaling/test/runtime-benchmark.mjs --baseline ../king-pong-before
+node signaling/test/compare-rendering.mjs ../king-pong-before
+```
+
+The first command compares 1,200 fixed updates per arena in all four builds. It stops at the first mismatching tick. Each platform is compared with its own prior output. The second command warms two Chromium pages, alternates their order and prints seven timings plus the median for each batch. The blocked Split test deliberately fills the entire center band. A normal spawn is much cheaper. These timings do not measure FPS or network latency.
+
+The third command compares canvas pixels across the 18 arenas and three Wall boss stages. It also checks pickup locations across a deterministic range of seeds and narrowing gaps. Run it with both trees on the same machine.

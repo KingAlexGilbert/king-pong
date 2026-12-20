@@ -1187,7 +1187,12 @@ function onlinePaddleState(state, levelChanged) {
     // Reconcile the position the host accepted, keeping motion since that input responsive.
     y += authoritative - onlineInputs.get(state.inputSeq);
   }
-  for (const seq of onlineInputs.keys()) if (seq <= state.inputSeq) onlineInputs.delete(seq);
+  // Inputs are inserted in sequence order. Everything after the first
+  // outstanding sequence is also unacknowledged.
+  for (const seq of onlineInputs.keys()) {
+    if (!(seq <= state.inputSeq)) break;
+    onlineInputs.delete(seq);
+  }
   onlineHasState = true;
   return y;
 }
@@ -1765,15 +1770,15 @@ const ONLINE_WIRE_FIELDS = Object.freeze({
 
 function encodeOnlineWire(m) {
   const pack = (kind, value) => value === null ? null : ONLINE_WIRE_FIELDS[kind].map(k => value[k]);
-  const head = ['kp', ONLINE_WIRE_VERSION, m.type === 'input' ? 'i' : 's', m.room, m.seq];
   if (m.type === 'input') {
-    const input = onlineRematchReady ? [...head, m.axis, m.targetY, m.round] : [...head, m.axis, m.targetY];
+    const input = ['kp', ONLINE_WIRE_VERSION, 'i', m.room, m.seq, m.axis, m.targetY];
+    if (onlineRematchReady) input.push(m.round);
     if (m.presenceEpoch !== undefined) input.push(m.presenceEpoch);
     return input;
   }
   if (m.type !== 'state') return m;
   const r = m.royal;
-  const state = [...head, m.tick, m.inputSeq, pack('selection', m.selection), pack('rules', m.rules),
+  const state = ['kp', ONLINE_WIRE_VERSION, 's', m.room, m.seq, m.tick, m.inputSeq, pack('selection', m.selection), pack('rules', m.rules),
     [m.activeCampaign, m.levelIndex, m.leftY, m.rightY, m.leftScore, m.rightScore], pack('ball', m.ball),
     [m.paused, m.waitingForServe, m.gameOver, m.levelCleared, m.campaignCleared], m.resumeCountdownMs,
     [r.rally, r.rush, pack('split', r.split), pack('pickup', r.pickup), [r.guards.left, r.guards.right],
@@ -1806,7 +1811,9 @@ function decodeOnlineWire(a) {
     if (nullable && value === null) return null;
     const fields = ONLINE_WIRE_FIELDS[kind];
     if (!tuple(value, fields.length)) { valid = false; return null; }
-    return Object.fromEntries(fields.map((k, i) => [k, value[i]]));
+    const result = {};
+    for (let i = 0; i < fields.length; i++) result[fields[i]] = value[i];
+    return result;
   };
   const p = a[9], flags = a[11], r = a[13];
   Object.assign(m, {type: 'state', tick: a[5], inputSeq: a[6], selection: unpack('selection', a[7]),
@@ -1961,14 +1968,18 @@ function onlineApplyLanHostState(state) {
     rallySpawnPulseY = clamp(finiteNumber(state.ball.rallySpawnPulseY, ball.y + BALL_HALF), 0, H);
   }
   if (Array.isArray(state.hazards)) {
-    state.hazards.slice(0, 128).forEach(source => {
-      if (!source || typeof source !== "object") return;
-      const hazard = hazards.find(item => item.id === source.id);
-      if (!hazard) return;
+    // cloneHazards assigns each id from its original array index. Retain the
+    // fallback for snapshots received while a local list is reordered.
+    for (let i = 0; i < Math.min(state.hazards.length, 128); i++) {
+      const source = state.hazards[i];
+      if (!source || typeof source !== "object") continue;
+      let hazard = hazards[source.id];
+      if (hazard?.id !== source.id) hazard = hazards.find(item => item.id === source.id);
+      if (!hazard) continue;
       if (Number.isFinite(Number(source.x))) hazard.x = clamp(Number(source.x), -W, W * 2);
       if (Number.isFinite(Number(source.y))) hazard.y = clamp(Number(source.y), -H, H * 2);
       hazard.hitFlash = clamp(Math.round(Number(source.hitFlash) || 0), 0, 20);
-    });
+    }
   }
   paused = Boolean(state.paused);
   const syncedResumeCountdownMs = clamp(Number(state.resumeCountdownMs) || 0, 0, RESUME_COUNTDOWN_MS);
@@ -3355,36 +3366,6 @@ function installOnlineSupport() {
       return original(...args);
     };
   }
-  const receive = handleLanMessage;
-  window.handleLanMessage = raw => {
-    if (multiplayerDisconnect) return;
-    if (typeof raw !== 'string' || raw.length > 8192) return;
-    let message;
-    try { message = JSON.parse(raw); } catch { return; }
-    if (onlineSession && Array.isArray(message)) {
-      message = decodeOnlineWire(message);
-      if (!message) return;
-      raw = JSON.stringify(message);
-    }
-    if (onlineSession && message?.type === 'net-format') { receiveOnlineWireHello(message); return; }
-    if (message?.type === 'presence') { receiveMultiplayerPresence(message); return; }
-    if (!acceptMultiplayerPresence(message)) return;
-    if (message?.type === 'rematch') { receiveMultiplayerRematch(message); return; }
-    if (onlineSession && !acceptMultiplayerRound(message)) return;
-    // A remote legacy Retry action is not consent from the host. The host's
-    // existing mid-match Restart control remains available locally.
-    if (onlineSession && message?.type === 'action' && message.action === 'retry') return;
-    if (message?.type === 'match-setup') { receiveOnlineMatchSetup(message); return; }
-    if (onlineMatchFlowBlocksPlay() && message?.type === 'action') return;
-    const needsState = onlineMatchFlow?.configured && !onlineHasState;
-    receive(raw);
-    if (message?.type === 'state' && message.seq === lanLastStateSeq) {
-      finishPresenceSnapshot(message); finishMultiplayerRematchSnapshot(); noteMultiplayerTraffic();
-    } else if (message?.type === 'input' && message.seq === lanLastInputSeq) noteMultiplayerTraffic();
-    // Acknowledge the first accepted snapshot immediately; no extra retry delay.
-    if (needsState && onlineHasState && lanRole === 'guest' && onlineMatchFlow)
-      sendOnlineMatchSetup('initialized', {configuration: onlineMatchFlow.configuration});
-  };
   const levelChoice = applyCustomLevelPickerChoice;
   window.applyCustomLevelPickerChoice = value => { if (!matchmakingLocked()) levelChoice(value); };
   const guestMessage = handleLanGuestMessage;

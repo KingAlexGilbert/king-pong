@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {staticServer, closeStaticServer} from './static-server.mjs';
 import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {root} from '../../tests/helpers/game-source.mjs';
 const asset=await readFile(new URL('docs/audio/secret-boss-v1.ogg',root));
-const server=createServer(async(req,res)=>{try{const f=new URL('.'+new URL(req.url,'http://local').pathname,root);if(!f.href.startsWith(root.href))throw Error();res.setHeader('Content-Type',f.pathname.endsWith('.js')?'text/javascript':'text/html');res.end(await readFile(f));}catch{res.writeHead(404).end();}});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin=`http://127.0.0.1:${server.address().port}`;
+const server = await staticServer(root);
+const origin=`http://127.0.0.1:${server.address().port}`;
 const browser=await chromium.launch({args:['--no-sandbox']});const errors=[];let downloads=0;
 async function page(path='docs/demo/index.html',setup){
  const p=await browser.newPage();p.on('pageerror',e=>errors.push(e.message));
@@ -42,4 +42,4 @@ try{
  const rejected=await page(undefined,async p=>{await p.addInitScript(()=>{window.playAttempts=0;HTMLMediaElement.prototype.play=function(){window.playAttempts++;return Promise.reject(Error('denied'));};});});await enter(rejected);await rejected.waitForFunction(()=>bossAudio.failed);await rejected.waitForTimeout(300);assert.equal(await rejected.evaluate(()=>window.playAttempts),1);await rejected.close();
  const before=downloads;const unsupported=await page(undefined,async p=>{await p.addInitScript(()=>{HTMLMediaElement.prototype.canPlayType=()=>'';});});await enter(unsupported);await unsupported.waitForFunction(()=>bossAudio.failed);assert.equal(downloads,before);await unsupported.close();
  console.log('PASS unavailable/unsupported/refused playback and late completion fall back safely');assert.deepEqual(errors,[]);
-}finally{await browser.close();server.close();}
+}finally{await browser.close();await closeStaticServer(server);}

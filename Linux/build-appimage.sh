@@ -16,23 +16,9 @@ if ! command -v "$APPIMAGETOOL" >/dev/null 2>&1 && [ ! -x "$APPIMAGETOOL" ]; the
 fi
 
 rm -rf "$BUILD_DIR"
-mkdir -p \
-  "$APPDIR/usr/bin" \
-  "$APPDIR/usr/lib/king-pong" \
-  "$APPDIR/usr/share/king-pong" \
-  "$APPDIR/usr/share/applications" \
-  "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
-  "$APPDIR/usr/share/pixmaps" \
-  "$OUTPUT_DIR"
-
-install -m 0755 "$ROOT_DIR/src/king-pong" "$APPDIR/usr/bin/king-pong"
-install -m 0755 "$ROOT_DIR/src/king-pong.py" "$APPDIR/usr/lib/king-pong/king-pong.py"
-install -m 0644 "$ROOT_DIR/src/king_pong_lan.py" "$APPDIR/usr/lib/king-pong/king_pong_lan.py"
-install -m 0644 "$ROOT_DIR/src/king_pong_audio.py" "$APPDIR/usr/lib/king-pong/king_pong_audio.py"
-install -m 0644 "$ROOT_DIR/assets/index.html" "$APPDIR/usr/share/king-pong/index.html"
-install -m 0644 "$ROOT_DIR/assets/king-pong.png" "$APPDIR/king-pong.png"
-ln "$APPDIR/king-pong.png" "$APPDIR/usr/share/pixmaps/king-pong.png"
-ln "$APPDIR/king-pong.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/king-pong.png"
+mkdir -p "$OUTPUT_DIR"
+sh "$ROOT_DIR/stage-game.sh" "$APPDIR"
+ln "$APPDIR/usr/share/pixmaps/king-pong.png" "$APPDIR/king-pong.png"
 install -m 0644 "$ROOT_DIR/src/com.kingalexgilbert.KingPong.appimage.desktop" \
   "$APPDIR/com.kingalexgilbert.KingPong.desktop"
 ln "$APPDIR/com.kingalexgilbert.KingPong.desktop" \

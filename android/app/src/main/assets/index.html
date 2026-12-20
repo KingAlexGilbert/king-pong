@@ -5145,7 +5145,12 @@ function onlinePaddleState(state, levelChanged) {
     // Reconcile the position the host accepted, keeping motion since that input responsive.
     y += authoritative - onlineInputs.get(state.inputSeq);
   }
-  for (const seq of onlineInputs.keys()) if (seq <= state.inputSeq) onlineInputs.delete(seq);
+  // Inputs are inserted in sequence order. Everything after the first
+  // outstanding sequence is also unacknowledged.
+  for (const seq of onlineInputs.keys()) {
+    if (!(seq <= state.inputSeq)) break;
+    onlineInputs.delete(seq);
+  }
   onlineHasState = true;
   return y;
 }
@@ -5723,15 +5728,15 @@ const ONLINE_WIRE_FIELDS = Object.freeze({
 
 function encodeOnlineWire(m) {
   const pack = (kind, value) => value === null ? null : ONLINE_WIRE_FIELDS[kind].map(k => value[k]);
-  const head = ['kp', ONLINE_WIRE_VERSION, m.type === 'input' ? 'i' : 's', m.room, m.seq];
   if (m.type === 'input') {
-    const input = onlineRematchReady ? [...head, m.axis, m.targetY, m.round] : [...head, m.axis, m.targetY];
+    const input = ['kp', ONLINE_WIRE_VERSION, 'i', m.room, m.seq, m.axis, m.targetY];
+    if (onlineRematchReady) input.push(m.round);
     if (m.presenceEpoch !== undefined) input.push(m.presenceEpoch);
     return input;
   }
   if (m.type !== 'state') return m;
   const r = m.royal;
-  const state = [...head, m.tick, m.inputSeq, pack('selection', m.selection), pack('rules', m.rules),
+  const state = ['kp', ONLINE_WIRE_VERSION, 's', m.room, m.seq, m.tick, m.inputSeq, pack('selection', m.selection), pack('rules', m.rules),
     [m.activeCampaign, m.levelIndex, m.leftY, m.rightY, m.leftScore, m.rightScore], pack('ball', m.ball),
     [m.paused, m.waitingForServe, m.gameOver, m.levelCleared, m.campaignCleared], m.resumeCountdownMs,
     [r.rally, r.rush, pack('split', r.split), pack('pickup', r.pickup), [r.guards.left, r.guards.right],
@@ -5764,7 +5769,9 @@ function decodeOnlineWire(a) {
     if (nullable && value === null) return null;
     const fields = ONLINE_WIRE_FIELDS[kind];
     if (!tuple(value, fields.length)) { valid = false; return null; }
-    return Object.fromEntries(fields.map((k, i) => [k, value[i]]));
+    const result = {};
+    for (let i = 0; i < fields.length; i++) result[fields[i]] = value[i];
+    return result;
   };
   const p = a[9], flags = a[11], r = a[13];
   Object.assign(m, {type: 'state', tick: a[5], inputSeq: a[6], selection: unpack('selection', a[7]),
@@ -5919,14 +5926,18 @@ function onlineApplyLanHostState(state) {
     rallySpawnPulseY = clamp(finiteNumber(state.ball.rallySpawnPulseY, ball.y + BALL_HALF), 0, H);
   }
   if (Array.isArray(state.hazards)) {
-    state.hazards.slice(0, 128).forEach(source => {
-      if (!source || typeof source !== "object") return;
-      const hazard = hazards.find(item => item.id === source.id);
-      if (!hazard) return;
+    // cloneHazards assigns each id from its original array index. Retain the
+    // fallback for snapshots received while a local list is reordered.
+    for (let i = 0; i < Math.min(state.hazards.length, 128); i++) {
+      const source = state.hazards[i];
+      if (!source || typeof source !== "object") continue;
+      let hazard = hazards[source.id];
+      if (hazard?.id !== source.id) hazard = hazards.find(item => item.id === source.id);
+      if (!hazard) continue;
       if (Number.isFinite(Number(source.x))) hazard.x = clamp(Number(source.x), -W, W * 2);
       if (Number.isFinite(Number(source.y))) hazard.y = clamp(Number(source.y), -H, H * 2);
       hazard.hitFlash = clamp(Math.round(Number(source.hitFlash) || 0), 0, 20);
-    });
+    }
   }
   paused = Boolean(state.paused);
   const syncedResumeCountdownMs = clamp(Number(state.resumeCountdownMs) || 0, 0, RESUME_COUNTDOWN_MS);
@@ -7313,36 +7324,6 @@ function installOnlineSupport() {
       return original(...args);
     };
   }
-  const receive = handleLanMessage;
-  window.handleLanMessage = raw => {
-    if (multiplayerDisconnect) return;
-    if (typeof raw !== 'string' || raw.length > 8192) return;
-    let message;
-    try { message = JSON.parse(raw); } catch { return; }
-    if (onlineSession && Array.isArray(message)) {
-      message = decodeOnlineWire(message);
-      if (!message) return;
-      raw = JSON.stringify(message);
-    }
-    if (onlineSession && message?.type === 'net-format') { receiveOnlineWireHello(message); return; }
-    if (message?.type === 'presence') { receiveMultiplayerPresence(message); return; }
-    if (!acceptMultiplayerPresence(message)) return;
-    if (message?.type === 'rematch') { receiveMultiplayerRematch(message); return; }
-    if (onlineSession && !acceptMultiplayerRound(message)) return;
-    // A remote legacy Retry action is not consent from the host. The host's
-    // existing mid-match Restart control remains available locally.
-    if (onlineSession && message?.type === 'action' && message.action === 'retry') return;
-    if (message?.type === 'match-setup') { receiveOnlineMatchSetup(message); return; }
-    if (onlineMatchFlowBlocksPlay() && message?.type === 'action') return;
-    const needsState = onlineMatchFlow?.configured && !onlineHasState;
-    receive(raw);
-    if (message?.type === 'state' && message.seq === lanLastStateSeq) {
-      finishPresenceSnapshot(message); finishMultiplayerRematchSnapshot(); noteMultiplayerTraffic();
-    } else if (message?.type === 'input' && message.seq === lanLastInputSeq) noteMultiplayerTraffic();
-    // Acknowledge the first accepted snapshot immediately; no extra retry delay.
-    if (needsState && onlineHasState && lanRole === 'guest' && onlineMatchFlow)
-      sendOnlineMatchSetup('initialized', {configuration: onlineMatchFlow.configuration});
-  };
   const levelChoice = applyCustomLevelPickerChoice;
   window.applyCustomLevelPickerChoice = value => { if (!matchmakingLocked()) levelChoice(value); };
   const guestMessage = handleLanGuestMessage;
@@ -12088,23 +12069,60 @@ function requestRetryLevel() {
   retryLevel();
 }
 
+// BEGIN SHARED LAN-MESSAGES
+// All transports deliver a string here. Parse once and keep the decoded object
+// through the presence, rematch, matchmaking and role-specific validation gates.
 function handleLanMessage(raw) {
-  if (typeof raw !== "string" || raw.length > 8192) return;
+  if (typeof raw !== 'string' || raw.length > 8192) return;
   let message;
-  try {
-    message = JSON.parse(raw);
-  } catch {
+  try { message = JSON.parse(raw); } catch { return; }
+  if (message?.type === 'room-removed' && raw.length < 8192 && isLanGuestActive() && message.room === lanRoomCode) {
+    const reason = 'The host removed you from this room.';
+    if (onlineSession?.multiplayerEstablished) endMultiplayerSession(reason);
+    else {
+      closeLanConnection(false);
+      onlineGameBlocked = paused = true;
+      setMenusVisible(true);
+      setLanStatus(reason);
+    }
     return;
   }
-  if (!message || message.v !== LAN_SIGNAL_VERSION || message.room !== lanRoomCode || !lanRoomCode) {
-    return;
+  if (multiplayerDisconnect || !message || typeof message !== 'object') return;
+  if (onlineSession && Array.isArray(message)) {
+    message = decodeOnlineWire(message);
+    if (!message) return;
+    // Retain the old expanded-size guard for unusual payloads. Normal small
+    // tuples have bounded field names and need no intermediate JSON string.
+    if (raw.length > 2048 || message.hazards?.length > 16) {
+      try { if (JSON.stringify(message).length > 8192) return; } catch { return; }
+    }
   }
-  if (!["input", "state", "action", "selection", "rules"].includes(message.type) || !compatibleGameplay(message))
-return;
-  if (lanRole === "host") {
+  if (onlineSession && message.type === 'net-format') return receiveOnlineWireHello(message);
+  if (message.type === 'presence') return receiveMultiplayerPresence(message);
+  if (!acceptMultiplayerPresence(message)) return;
+  if (message.type === 'rematch') return receiveMultiplayerRematch(message);
+  if (onlineSession && !acceptMultiplayerRound(message)) return;
+  if (message.type === 'match-setup') return receiveOnlineMatchSetup(message);
+  // A remote retry is never consent from the host to restart the round.
+  if (message.type === 'action' && (onlineSession && message.action === 'retry' || onlineMatchFlowBlocksPlay())) return;
+  if (!lanRoomCode || message.v !== LAN_SIGNAL_VERSION || message.room !== lanRoomCode) return;
+  if (!['input', 'state', 'action', 'selection', 'rules'].includes(message.type) || !compatibleGameplay(message)) return;
+
+  // Only a newly accepted packet can refresh liveness or finish a recovery.
+  if (lanRole === 'host') {
+    const previous = lanLastInputSeq;
     handleLanHostMessage(message);
-  } else if (lanRole === "guest") {
+    if (message.type === 'input' && lanLastInputSeq > previous) noteMultiplayerTraffic();
+  } else if (lanRole === 'guest') {
+    const previous = lanLastStateSeq;
+    const needsState = onlineMatchFlow?.configured && !onlineHasState;
     handleLanGuestMessage(message);
+    if (message.type !== 'state' || lanLastStateSeq <= previous) return;
+    finishPresenceSnapshot(message);
+    finishMultiplayerRematchSnapshot();
+    noteMultiplayerTraffic();
+    if (needsState && onlineHasState && onlineMatchFlow)
+      sendOnlineMatchSetup('initialized', {configuration: onlineMatchFlow.configuration});
   }
 }
 
@@ -12114,19 +12132,12 @@ function handleLanHostMessage(message) {
     return;
   }
   if (message.type === "input") {
-    /* ROYAL POLISH */
-    if (!validLanInput(message)) return;
-    /* END ROYAL POLISH */
-    if (!Number.isSafeInteger(message.seq) || message.seq <= lanLastInputSeq) return;
+    if (!validLanInput(message) || message.seq <= lanLastInputSeq) return;
     lanLastInputSeq = message.seq;
-    const axis = clamp(Number(message.axis) || 0, -1, 1);
-    const targetY = message.targetY === null || message.targetY === undefined ? null : clamp(Number(message.targetY),
+    const axis = clamp(message.axis, -1, 1);
+    const targetY = message.targetY == null ? null : clamp(message.targetY,
       visiblePlayfieldBounds().top, visiblePlayfieldBounds().bottom - PADDLE_H);
-    lanRemoteInput = {
-      axis,
-      targetY: Number.isFinite(targetY) ? targetY : null,
-      lastAt: performance.now()
-    };
+    lanRemoteInput = {axis, targetY, lastAt: performance.now()};
   } else if (message.type === "action" && LAN_ALLOWED_ACTIONS.has(message.action)) {
     const now = performance.now();
     if (now - lanLastActionAt < 150) return;
@@ -12135,18 +12146,15 @@ function handleLanHostMessage(message) {
     if (message.action === "pause") togglePause();
     if (message.action === "retry") retryLevel();
   }
-} /* Accept LAN host snapshots only in increasing sequence order to keep the guest synchronized. */
+}
+
 function handleLanGuestMessage(message) {
-  /* ROYAL POLISH */
   if (message.type === "rules") {
     receiveMatchRules(message.rules);
     return;
   }
-  /* END ROYAL POLISH */
   if (message.type !== "state" || !Number.isSafeInteger(message.seq) || message.seq <= lanLastStateSeq) return;
-  /* ROYAL POLISH */
   if (!validLanSnapshot(message) || !validMatchRuleState(message.rules) || !validMatchScores(message)) return;
-  /* END ROYAL POLISH */
   if (message.royal !== undefined && !validRoyalState(message.royal)) return;
   if (message.selection !== undefined && !validSelectionState(message.selection)) return;
   if (message.selection && message.selection.arena < TOTAL_LEVELS && (message.activeCampaign !== Math.floor(message
@@ -12157,13 +12165,12 @@ function handleLanGuestMessage(message) {
   const hadScoreSnapshot = lanLastStateSeq >= 0 && !gameOver;
   const previousLeftScore = left.score, previousRightScore = right.score;
   lanLastStateSeq = message.seq;
-  /* ROYAL POLISH */
   applyMatchRuleState(message.rules);
-  /* END ROYAL POLISH */
   applyLanHostState(message);
   if (hadScoreSnapshot && mode === 2 && !onlineGameBlocked)
     playGuestMultiplayerScoreCue(previousLeftScore, previousRightScore);
 }
+// END SHARED LAN-MESSAGES
 
 function serializeLanHazards() {
   return hazards.map(hazard => ({
@@ -12391,18 +12398,26 @@ function setAccent() {
 }
 
 // BEGIN SHARED CPU-CONFIG
+// The fixed profiles are read-only. Build them once, including the late-game
+// base values used by score assistance. Custom settings stay live.
+const FIXED_CPU_CONFIGS = Object.freeze({
+  1: Object.freeze({reaction: 0.052, maxMove: 2.85, prediction: 0.3, error: 36, deadZone: 17, horizon: 95, label: 20}),
+  2: Object.freeze({reaction: 0.058, maxMove: 3, prediction: 0.34, error: 32, deadZone: 16, horizon: 105, label: 25}),
+  3: Object.freeze({reaction: 0.064, maxMove: 3.15, prediction: 0.38, error: 28, deadZone: 15, horizon: 115, label: 30}),
+  4: Object.freeze({reaction: 0.071, maxMove: 3.35, prediction: 0.39, error: 44, deadZone: 13.5, horizon: 125, label: 35}),
+  5: Object.freeze({reaction: 0.078, maxMove: 3.55, prediction: 0.45, error: 39, deadZone: 12, horizon: 135, label: 40}),
+  6: Object.freeze({reaction: 0.086, maxMove: 3.75, prediction: 0.51, error: 34, deadZone: 10.5, horizon: 145, label: 46}),
+  13: Object.freeze({reaction: 0.144, maxMove: 6.2, prediction: 0.79, error: 19.5, deadZone: 5.7, horizon: 210, label: 76}),
+  14: Object.freeze({reaction: 0.1385, maxMove: 5.92, prediction: 0.715, error: 28, deadZone: 7.8, horizon: 197, label: 78}),
+  15: Object.freeze({reaction: 0.145, maxMove: 6.25, prediction: 0.8, error: 20, deadZone: 5.6, horizon: 212, label: 80}),
+  16: Object.freeze({reaction: 0.143, maxMove: 6.15, prediction: 0.77, error: 23, deadZone: 6.4, horizon: 208, label: 82}),
+  17: Object.freeze({reaction: 0.147, maxMove: 6.35, prediction: 0.82, error: 19, deadZone: 5.2, horizon: 216, label: 84}),
+  18: Object.freeze({reaction: 0.155, maxMove: 6.7, prediction: 0.9, error: 11, deadZone: 3, horizon: 232, label: 86}),
+  boss: Object.freeze({reaction: 0.108, maxMove: 5.4, prediction: 0.58, error: 24, deadZone: 6, horizon: 150, label: 88}),
+});
+
 function getCpuConfig() {
-  if (mode === 4) {
-    return {
-      reaction: 0.108,
-      maxMove: 5.4,
-      prediction: 0.58,
-      error: 24,
-      deadZone: 6,
-      horizon: 150,
-      label: 88
-    };
-  }
+  if (mode === 4) return FIXED_CPU_CONFIGS.boss;
   if (mode === 3) {
     const t = clamp(customCpuIntel / 100, 0, 1);
     return {
@@ -12416,124 +12431,9 @@ function getCpuConfig() {
     };
   }
   const levelNumber = absoluteLevelNumber();
-  const t = clamp((levelNumber - 1) / (TOTAL_LEVELS - 1), 0, 1);
-  if (levelNumber === 1) {
-    return {
-      reaction: 0.052,
-      maxMove: 2.85,
-      prediction: 0.3,
-      error: 36,
-      deadZone: 17,
-      horizon: 95,
-      label: 20
-    };
-  }
-  if (levelNumber === 2) {
-    return {
-      reaction: 0.058,
-      maxMove: 3,
-      prediction: 0.34,
-      error: 32,
-      deadZone: 16,
-      horizon: 105,
-      label: 25
-    };
-  }
-  if (levelNumber === 3) {
-    return {
-      reaction: 0.064,
-      maxMove: 3.15,
-      prediction: 0.38,
-      error: 28,
-      deadZone: 15,
-      horizon: 115,
-      label: 30
-    };
-  }
-  if (levelNumber === 4) {
-    return {
-      reaction: 0.071,
-      maxMove: 3.35,
-      prediction: 0.39,
-      error: 44,
-      deadZone: 13.5,
-      horizon: 125,
-      label: 35
-    };
-  }
-  if (levelNumber === 5) {
-    return {
-      reaction: 0.078,
-      maxMove: 3.55,
-      prediction: 0.45,
-      error: 39,
-      deadZone: 12,
-      horizon: 135,
-      label: 40
-    };
-  }
-  if (levelNumber === 6) {
-    return {
-      reaction: 0.086,
-      maxMove: 3.75,
-      prediction: 0.51,
-      error: 34,
-      deadZone: 10.5,
-      horizon: 145,
-      label: 46
-    };
-  }
-  if (levelNumber >= 13 && levelNumber <= 18) {
-    const lateGameCpu = [{
-      reaction: 0.144,
-      maxMove: 6.2,
-      prediction: 0.79,
-      error: 19.5,
-      deadZone: 5.7,
-      horizon: 210,
-      label: 76
-    }, {
-      reaction: 0.1385,
-      maxMove: 5.92,
-      prediction: 0.715,
-      error: 28,
-      deadZone: 7.8,
-      horizon: 197,
-      label: 78
-    }, {
-      reaction: 0.145,
-      maxMove: 6.25,
-      prediction: 0.8,
-      error: 20,
-      deadZone: 5.6,
-      horizon: 212,
-      label: 80
-    }, {
-      reaction: 0.143,
-      maxMove: 6.15,
-      prediction: 0.77,
-      error: 23,
-      deadZone: 6.4,
-      horizon: 208,
-      label: 82
-    }, {
-      reaction: 0.147,
-      maxMove: 6.35,
-      prediction: 0.82,
-      error: 19,
-      deadZone: 5.2,
-      horizon: 216,
-      label: 84
-    }, {
-      reaction: 0.155,
-      maxMove: 6.7,
-      prediction: 0.9,
-      error: 11,
-      deadZone: 3,
-      horizon: 232,
-      label: 86
-    }];
-    const base = lateGameCpu[levelNumber - 13];
+  const base = FIXED_CPU_CONFIGS[levelNumber];
+  if (base && levelNumber <= 6) return base;
+  if (base) {
     const deficit = mode === 1 ? Math.max(0, right.score - left.score) : 0;
     const assist = clamp(deficit / 2, 0, 1);
     if (assist <= 0) return base;
@@ -12547,6 +12447,7 @@ function getCpuConfig() {
       label: base.label
     };
   }
+  const t = clamp((levelNumber - 1) / (TOTAL_LEVELS - 1), 0, 1);
   return {
     reaction: lerp(0.034, 0.185, t),
     maxMove: lerp(2.25, 7.85, t),
@@ -12960,7 +12861,8 @@ function requestSaveTransfer(operation) {
     saveTransferMessage("");
     const message = "kingpong:save:" + operation + ":" + id + (operation === "export" ? ":" + text : "");
     if (window.KingPongSaveFiles && typeof window.KingPongSaveFiles.postMessage === "function") {
-      window.KingPongSaveFiles.postMessage(message);
+      if (!window.KingPongLanToken) throw new Error("Native save bridge is not ready");
+      window.KingPongSaveFiles.postMessage(message, window.KingPongLanToken);
     } else if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
       window.chrome.webview.postMessage(message);
     } else {
@@ -14635,15 +14537,6 @@ function rectsOverlap(a, b) {
   return rectsOverlapRaw(a.x, a.y, a.w, a.h, b.x, b.y, b.w, b.h);
 }
 
-function ballRect() {
-  return {
-    x: ball.x,
-    y: ball.y,
-    w: BALL_SIZE,
-    h: BALL_SIZE
-  };
-}
-
 function ballSpeed() {
   return Math.hypot(ball.vx, ball.vy);
 }
@@ -14914,57 +14807,50 @@ function updateHazards() {
 // END SHARED HAZARD-MOTION
 
 
+function applyRectHazardImpact(h) {
+  h.hitFlash = 8;
+  shakeFrames = Math.max(shakeFrames, 5);
+}
+
+function applyCircleHazardImpact(h) {
+  h.hitFlash = 10;
+  shakeFrames = Math.max(shakeFrames, 6);
+}
+
+// BEGIN SHARED HAZARD-COLLISIONS
 function resolveRectCollision(h, quiet = false) {
-  const rect = {
-    x: h.x,
-    y: h.y,
-    w: h.w,
-    h: h.h
-  };
-  const b = ballRect();
-  if (!rectsOverlap(b, rect)) return false;
-  const prev = {
-    x: ball.prevX,
-    y: ball.prevY,
-    w: BALL_SIZE,
-    h: BALL_SIZE
-  };
+  if (!rectsOverlapRaw(ball.x, ball.y, BALL_SIZE, BALL_SIZE, h.x, h.y, h.w, h.h)) return false;
   const level = currentLevel();
-  let reflected = false;
-  if (prev.x + prev.w <= rect.x) {
-    ball.x = rect.x - BALL_SIZE;
+  // Use the previous position first, then retain the original overlap tie order.
+  if (ball.prevX + BALL_SIZE <= h.x) {
+    ball.x = h.x - BALL_SIZE;
     ball.vx = -Math.abs(ball.vx);
-    reflected = true;
-  } else if (prev.x >= rect.x + rect.w) {
-    ball.x = rect.x + rect.w;
+  } else if (ball.prevX >= h.x + h.w) {
+    ball.x = h.x + h.w;
     ball.vx = Math.abs(ball.vx);
-    reflected = true;
-  } else if (prev.y + prev.h <= rect.y) {
-    ball.y = rect.y - BALL_SIZE;
+  } else if (ball.prevY + BALL_SIZE <= h.y) {
+    ball.y = h.y - BALL_SIZE;
     ball.vy = -Math.abs(ball.vy);
-    reflected = true;
-  } else if (prev.y >= rect.y + rect.h) {
-    ball.y = rect.y + rect.h;
+  } else if (ball.prevY >= h.y + h.h) {
+    ball.y = h.y + h.h;
     ball.vy = Math.abs(ball.vy);
-    reflected = true;
-  }
-  if (!reflected) {
-    const overlapLeft = b.x + b.w - rect.x;
-    const overlapRight = rect.x + rect.w - b.x;
-    const overlapTop = b.y + b.h - rect.y;
-    const overlapBottom = rect.y + rect.h - b.y;
+  } else {
+    const overlapLeft = ball.x + BALL_SIZE - h.x;
+    const overlapRight = h.x + h.w - ball.x;
+    const overlapTop = ball.y + BALL_SIZE - h.y;
+    const overlapBottom = h.y + h.h - ball.y;
     const minOverlap = Math.min(overlapLeft, overlapRight, overlapTop, overlapBottom);
     if (minOverlap === overlapLeft) {
-      ball.x = rect.x - BALL_SIZE;
+      ball.x = h.x - BALL_SIZE;
       ball.vx = -Math.abs(ball.vx);
     } else if (minOverlap === overlapRight) {
-      ball.x = rect.x + rect.w;
+      ball.x = h.x + h.w;
       ball.vx = Math.abs(ball.vx);
     } else if (minOverlap === overlapTop) {
-      ball.y = rect.y - BALL_SIZE;
+      ball.y = h.y - BALL_SIZE;
       ball.vy = -Math.abs(ball.vy);
     } else {
-      ball.y = rect.y + rect.h;
+      ball.y = h.y + h.h;
       ball.vy = Math.abs(ball.vy);
     }
   }
@@ -14972,8 +14858,7 @@ function resolveRectCollision(h, quiet = false) {
   ball.vy += (h.vy || 0) * 0.32;
   normalizeBallVelocity(level.ballSpeed * 0.9, level.maxSpeed + (h.bounce || 0));
   if (!quiet) {
-    h.hitFlash = 8;
-    shakeFrames = Math.max(shakeFrames, 5);
+    applyRectHazardImpact(h);
     chooseCpuError();
     playImpactSound(330, 0.03);
   }
@@ -14985,8 +14870,9 @@ function resolveCircleCollision(h, quiet = false) {
   const cy = ball.y + BALL_HALF;
   let dx = cx - h.x;
   let dy = cy - h.y;
-  let dist = Math.hypot(dx, dy);
   const minDist = h.r + BALL_HALF;
+  if (Math.abs(dx) >= minDist || Math.abs(dy) >= minDist) return false;
+  let dist = Math.hypot(dx, dy);
   if (dist >= minDist) return false;
   if (dist < 0.001) {
     dx = ball.vx || 1;
@@ -15004,8 +14890,7 @@ function resolveCircleCollision(h, quiet = false) {
   const boost = h.boost || 0.35;
   normalizeBallVelocity(level.ballSpeed * 0.94, level.maxSpeed + boost);
   if (!quiet) {
-    h.hitFlash = 10;
-    shakeFrames = Math.max(shakeFrames, 6);
+    applyCircleHazardImpact(h);
     chooseCpuError();
     if (dot < 0) playImpactSound(520, 0.035);
   }
@@ -15036,6 +14921,7 @@ function reflectYForBounds() {
     if (struck) playImpactSound(300, 0.025);
   }
 }
+// END SHARED HAZARD-COLLISIONS
 
 function pointForPlayer() {
   /* ROYAL POLISH */
@@ -15786,7 +15672,7 @@ function captureVisualShake() {
 }
 
 function mixVisualEntity(a, b, alpha) {
-  if (!a || !b || a.id !== b.id) return b;
+  if (!a || !b || a.id !== b.id || (a.x === b.x && a.y === b.y)) return b;
   return {
     ...b,
     x: lerp(a.x, b.x, alpha),
@@ -15796,7 +15682,8 @@ function mixVisualEntity(a, b, alpha) {
 
 function interpolateVisualState(a, b, alpha) {
   if (!a || !b || a === b || a.epoch !== b.epoch || a.key !== b.key) return b;
-  alpha = clamp(alpha, 0, 1);
+  if (alpha >= 1) return b;
+  alpha = Math.max(0, alpha);
   return {
     ...b,
     shake: {
@@ -15815,8 +15702,11 @@ function interpolateVisualState(a, b, alpha) {
       ...b.launch,
       remaining: lerp(a.launch.remaining, b.launch.remaining, alpha)
     } : b.launch,
-    hazards: b.hazards.map((h, i) => mixVisualEntity(a.hazards[i], h, alpha)),
-    bossBalls: b.bossBalls.map(h => mixVisualEntity(a.bossBalls.find(p => p.id === h.id), h, alpha))
+    hazards: b.hazards.length ? b.hazards.map((h, i) => mixVisualEntity(a.hazards[i], h, alpha)) : b.hazards,
+    bossBalls: b.bossBalls.length ? b.bossBalls.map((h, i) => {
+      const previous = a.bossBalls[i]?.id === h.id ? a.bossBalls[i] : a.bossBalls.find(p => p.id === h.id);
+      return mixVisualEntity(previous, h, alpha);
+    }) : b.bossBalls
   };
 }
 
@@ -15873,10 +15763,9 @@ function guestVisualState(now) {
 }
 
 function renderFrame(alpha, now) {
-  if (!isLanGuestActive() && (!visualCurrent || visualCurrent.epoch !== visualEpoch)) seedVisualHistory();
-  const view = isLanGuestActive() ? guestVisualState(now) : interpolateVisualState(visualPrevious, visualCurrent,
-  alpha);
-  draw(view || captureVisualState());
+  if (isLanGuestActive()) return draw(guestVisualState(now));
+  if (!visualCurrent || visualCurrent.epoch !== visualEpoch) seedVisualHistory();
+  draw(interpolateVisualState(visualPrevious, visualCurrent, alpha));
 }
 
 // A single extra ball and a single pickup bound simulation and snapshot costs.
@@ -15897,6 +15786,7 @@ function captureGuardHits() {
 }
 
 function interpolateGuardHits(a, b, alpha) {
+  if (!a?.left && !a?.right && !b?.left && !b?.right) return b;
   const mix = side => {
     const before = a?.[side], after = b?.[side];
     if (before?.seq !== after?.seq && alpha < 1) return before;
@@ -16029,24 +15919,35 @@ function updateRoyalPowerups() {
   }
 }
 
-// The host picks from a bounded deterministic sequence, then transmits the actual spot.
-// A half-second hazard sweep leaves room around moving geometry as well as static walls.
-function royalPickupSpotSafe(x, y) {
-  const bounds = visiblePlayfieldBounds(),
-    margin = ROYAL_SPAWN_MARGIN;
+// Calculate each half-second sweep once per spawn. For a stationary circle
+// the forbidden region is a disk. For a moving hazard it is a padded box.
+function pickupObstacle(h) {
+  const dx = (h.vx || 0) * 30, dy = (h.vy || 0) * 30;
+  const radius = h.type === 'circle' ? h.r : 0;
+  if (h.type === 'circle' && !dx && !dy) {
+    return {left: h.x, right: h.x, top: h.y, bottom: h.y, margin: h.r + ROYAL_SPAWN_MARGIN};
+  }
+  return {
+    left: h.x - radius + Math.min(0, dx),
+    right: h.x + (radius || h.w) + Math.max(0, dx),
+    top: h.y - radius + Math.min(0, dy),
+    bottom: h.y + (radius || h.h) + Math.max(0, dy),
+    margin: ROYAL_SPAWN_MARGIN
+  };
+}
+
+function pickupBlocked(x, y, obstacle) {
+  const dx = x - clamp(x, obstacle.left, obstacle.right);
+  const dy = y - clamp(y, obstacle.top, obstacle.bottom);
+  return Math.abs(dx) < obstacle.margin && Math.abs(dy) < obstacle.margin &&
+    Math.hypot(dx, dy) < obstacle.margin;
+}
+
+function royalPickupSpotSafe(x, y, bounds = visiblePlayfieldBounds(), obstacles = hazards.map(pickupObstacle)) {
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < ROYAL_SPAWN_X_MARGIN || x > W - ROYAL_SPAWN_X_MARGIN ||
-    y < Math.max(0, bounds.top) + margin || y > Math.min(H, bounds.bottom) - margin) return false;
-  return hazards.every(h => {
-    const travelX = (h.vx || 0) * 30,
-      travelY = (h.vy || 0) * 30;
-    const radius = h.type === 'circle' ? h.r : 0;
-    const x1 = h.x - radius + Math.min(0, travelX),
-      y1 = h.y - radius + Math.min(0, travelY);
-    const x2 = h.x + (radius || h.w) + Math.max(0, travelX),
-      y2 = h.y + (radius || h.h) + Math.max(0, travelY);
-    if (h.type === 'circle' && !travelX && !travelY) return Math.hypot(x - h.x, y - h.y) >= h.r + margin;
-    return Math.hypot(x - clamp(x, x1, x2), y - clamp(y, y1, y2)) >= margin;
-  });
+      y < Math.max(0, bounds.top) + ROYAL_SPAWN_MARGIN || y > Math.min(H, bounds.bottom) - ROYAL_SPAWN_MARGIN) return false;
+  for (const obstacle of obstacles) if (pickupBlocked(x, y, obstacle)) return false;
+  return true;
 }
 
 function findRoyalPickupSpot(type = ROYAL_TYPES[royalPickupIndex % ROYAL_TYPES.length]) {
@@ -16064,24 +15965,27 @@ function findRoyalPickupSpot(type = ROYAL_TYPES[royalPickupIndex % ROYAL_TYPES.l
   const split = type === 'split';
   const minX = split ? Math.max(ROYAL_SPAWN_X_MARGIN, Math.ceil(W * 0.4)) : ROYAL_SPAWN_X_MARGIN;
   const maxX = split ? Math.min(W - ROYAL_SPAWN_X_MARGIN, Math.floor(W * 0.6)) : W - ROYAL_SPAWN_X_MARGIN;
+  const obstacles = hazards.map(pickupObstacle);
   let firstSpot = null;
   for (let attempt = 0; attempt < 64; attempt++) {
     const x = Math.round(minX + random() * (maxX - minX));
     const y = Math.round(top + random() * (bottom - top));
     if (!firstSpot) firstSpot = {x, y};
-    if (royalPickupSpotSafe(x, y)) return {
-      x,
-      y
-    };
+    if (royalPickupSpotSafe(x, y, bounds, obstacles)) return {x, y};
   }
   if (split) {
     // A narrow safe gap can evade the random candidates. Find the nearest safe
     // integer position to the first candidate, without ever leaving the center band.
     let nearest = null, distance = Infinity;
     for (let y = Math.ceil(top); y <= Math.floor(bottom); y++) {
+      const dySquared = (y - firstSpot.y) ** 2;
+      if (dySquared >= distance) continue;
+      // Each obstacle is convex. If one blocks both ends it blocks this
+      // entire row. Other rows keep the same left-to-right tie breaking.
+      if (obstacles.some(o => pickupBlocked(minX, y, o) && pickupBlocked(maxX, y, o))) continue;
       for (let x = minX; x <= maxX; x++) {
-        const squared = (x - firstSpot.x) ** 2 + (y - firstSpot.y) ** 2;
-        if (squared < distance && royalPickupSpotSafe(x, y)) {
+        const squared = (x - firstSpot.x) ** 2 + dySquared;
+        if (squared < distance && royalPickupSpotSafe(x, y, bounds, obstacles)) {
           nearest = {x, y};
           distance = squared;
         }
@@ -16466,6 +16370,7 @@ for (const [family, profiles] of [
     });
   });
 }
+const paddleById = new Map(paddleCatalog.map(entry => [entry.id, entry]));
 const arenaCatalog = CAMPAIGNS.flatMap((campaign, c) => campaign.levels.map((level, i) => ({
   id: c * 6 + i,
   level,
@@ -16500,7 +16405,7 @@ let galleryGamepadDirection = 0;
 let galleryGamepadAt = 0;
 
 function validPaddleId(id) {
-  return typeof id === 'string' && paddleCatalog.some(p => p.id === id);
+  return paddleById.has(id);
 }
 
 function validArenaId(id) {
@@ -16536,13 +16441,13 @@ function arenaUnlocked(id) {
 
 function savedPaddle(second = false) {
   const id = saveData && saveData[second ? 'royalPaddle2' : 'royalPaddle'];
-  const entry = paddleCatalog.find(p => p.id === id);
+  const entry = paddleById.get(id);
   return entry && paddleUnlocked(entry) ? id : 'classic';
 }
 
 function selectedPaddleProfile(paddle) {
   const id = mode === 2 ? matchPaddles[paddle === left ? 'left' : 'right'] : savedPaddle();
-  return (paddleCatalog.find(p => p.id === id) || paddleCatalog[0]).profile;
+  return (paddleById.get(id) || paddleCatalog[0]).profile;
 }
 
 function initializeMatchSelections() {
@@ -17938,9 +17843,36 @@ window.KingPongBossAudioReceive=(id,base64)=>{
   bossAudio.nativeRequest=null;clearTimeout(request.timer);
   try {
     if(typeof base64!=='string' || base64.length>Math.ceil(BOSS_AUDIO_ASSET.bytes/3)*4)throw Error('audio unavailable');
-    request.resolve(Uint8Array.from(atob(base64),c=>c.charCodeAt(0)).buffer);
+    if (typeof Uint8Array.fromBase64 === 'function') {
+      request.resolve(Uint8Array.fromBase64(base64).buffer);
+    } else {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      request.resolve(bytes.buffer);
+    }
   }catch(error){request.reject(error);}
 };
+// Cap both persistent cache entries and downloads before buffering. Discard
+// short streams too, even if the final bytes of the allocation would be zero.
+async function readBossAudioResponse(response) {
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(BOSS_AUDIO_ASSET.bytes);
+  let offset = 0;
+  for (;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    if (value.byteLength > bytes.length - offset) {
+      await reader.cancel();
+      throw Error('audio size');
+    }
+    bytes.set(value, offset);
+    offset += value.byteLength;
+  }
+  if (offset !== bytes.length) throw Error('audio size');
+  return verifyBossAudio(bytes.buffer);
+}
+
 async function loadBossAudio() {
   if(window.KingPongNativeBossAudio || window.KingPongBossAudio?.load) {
     const bytes=await new Promise((resolve,reject)=>{
@@ -17954,19 +17886,16 @@ async function loadBossAudio() {
   let cache;
   try {
     cache=await caches.open('king-pong-optional-audio-v1');const hit=await cache.match(BOSS_AUDIO_ASSET.url);
-    if(hit){try{return await verifyBossAudio(await hit.arrayBuffer());}catch{await cache.delete(BOSS_AUDIO_ASSET.url);}}
+    if(hit){try{return await readBossAudioResponse(hit);}catch{await cache.delete(BOSS_AUDIO_ASSET.url);}}
   }catch{} // Denied/evicted storage does not prevent playback.
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
   try {
     const response=await fetch(BOSS_AUDIO_ASSET.url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
     if(!response.ok)throw Error('audio unavailable');
-    const reader=response.body.getReader(),chunks=[];let length=0;
-    for(;;){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;
-      if(length>BOSS_AUDIO_ASSET.bytes){await reader.cancel();throw Error('audio size');}chunks.push(value);}
-    const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
-    await verifyBossAudio(bytes.buffer);
-    try{await cache?.put(BOSS_AUDIO_ASSET.url,new Response(bytes,{headers:{'Content-Type':'audio/ogg'}}));}catch{}
-    return bytes.buffer;
+    const bytes = await readBossAudioResponse(response);
+    try { await cache?.put(BOSS_AUDIO_ASSET.url, new Response(bytes, {headers: {'Content-Type': 'audio/ogg'}})); }
+    catch { /* Playback still works when persistent storage is full. */ }
+    return bytes;
   }finally{clearTimeout(timer);}
 }
 function stopBossAudio() {
@@ -17992,7 +17921,7 @@ function syncBossAudio() {
     bossAudio.url=URL.createObjectURL(new Blob([bossAudio.bytes],{type:'audio/ogg'}));element.src=bossAudio.url;bossAudio.element=element;
     element.addEventListener('error',()=>{if(bossAudio.element!==element)return;bossAudio.failed=true;stopBossAudio();});
     element.addEventListener('playing',()=>{if(bossAudio.element!==element || !bossAudioAudible()){element.pause();return;}stopActiveMusicTones();bossAudio.active=true;});
-    element.addEventListener('waiting',()=>{bossAudio.active=false;});
+    element.addEventListener('waiting',()=>{if (bossAudio.element === element) bossAudio.active=false;});
   }
   const element=bossAudio.element;
   // Existing procedural music ducks, rather than stops, under pause/serve/results.
@@ -18950,12 +18879,10 @@ function syncRoyalUi(force = false) {
   if (cpu.parentElement !== cpuParent) cpuParent.insertBefore(cpu, byId(menu ? 'matchModes' : 'matchSetupHint'));
   const choices = document.querySelector('.royal-selection-row');
   const ownSide = lanRole === 'guest' ? 'right' : 'left';
-  const first = paddleCatalog.find(entry => entry.id === (mode === 2 ? matchPaddles[ownSide] : savedPaddle())) ||
-    paddleCatalog[0];
+  const first = paddleById.get(mode === 2 ? matchPaddles[ownSide] : savedPaddle()) || paddleCatalog[0];
   paintRoyalChoice(byId('choosePaddleButton'), '01', online ? 'Choose your paddle' : 'Player 1 paddle', first,
   'paddle');
-  paintRoyalChoice(byId('choosePaddle2Button'), '02', 'Player 2 paddle', paddleCatalog.find(entry => entry.id ===
-    matchPaddles.right) || paddleCatalog[0], 'paddle');
+  paintRoyalChoice(byId('choosePaddle2Button'), '02', 'Player 2 paddle', paddleById.get(matchPaddles.right) || paddleCatalog[0], 'paddle');
   paintRoyalChoice(byId('chooseArenaButton'), mode === 2 && !online ? '03' : '02', 'Choose your arena', arenaCatalog[
     matchArenaId] || arenaCatalog[0], 'arena');
   byId('choosePaddle2Button').hidden = mode !== 2 || online;
@@ -19450,18 +19377,6 @@ function installMultiplayerSafety() {
   const arenaKick = royalButton('arenaKick', 'Kick Player', confirmKickPrivatePlayer);
   arenaKick.hidden = true;
   byId('matchBar').prepend(arenaKick);
-  const receive = handleLanMessage;
-  window.handleLanMessage = raw => {
-    if (typeof raw === 'string' && raw.length < 8192 && isLanGuestActive()) {
-      let message; try { message = JSON.parse(raw); } catch {}
-      if (message?.type === 'room-removed' && message.room === lanRoomCode) {
-        if (onlineSession?.multiplayerEstablished) endMultiplayerSession('The host removed you from this room.');
-        else { closeLanConnection(false); onlineGameBlocked = true; paused = true; setMenusVisible(true); setLanStatus('The host removed you from this room.'); }
-        return;
-      }
-    }
-    receive(raw);
-  };
   onlineRoomInput().maxLength = 6;
   const routeLabel = document.createElement('label'); routeLabel.className = 'lan-check';
   const routeBox = document.createElement('input'); routeBox.id = 'twoPlayerRoute'; routeBox.type = 'checkbox';
@@ -20104,7 +20019,9 @@ async function startLanQrCamera() {
       try {
         if (video.readyState >= 2 && video.videoWidth > 0) {
           const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
-          canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale);
+          const width = Math.round(video.videoWidth * scale), height = Math.round(video.videoHeight * scale);
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
           const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
           const result = jsQR(pixels.data, pixels.width, pixels.height, {inversionAttempts: 'dontInvert'});
@@ -20151,12 +20068,15 @@ let accumulatedFrameMs = 0;
 let lastCanvasDrawAt = -Infinity;
 let previousPaused = false;
 
+// BEGIN SHARED FRAME-LOOP
+// Keep the simulation at 60 Hz independently of the display refresh rate.
 function resetFrameClock() {
   resetVisualHistory();
   previousFrameTime = null;
   accumulatedFrameMs = 0;
   lastCanvasDrawAt = -Infinity;
-} /* Run physics in fixed steps so gameplay speed stays consistent across display refresh rates, with capped catch-up after delays. */
+}
+
 function loop(timestamp) {
   requestAnimationFrame(loop);
   if (document.hidden) {
@@ -20192,7 +20112,9 @@ function loop(timestamp) {
     lastCanvasDrawAt = timestamp;
   }
   previousPaused = paused;
-} /* Clear held input when the game loses focus so paddle movement resumes only from current input. */
+}
+// END SHARED FRAME-LOOP
+
 function clearHeldInput() {
   keys.clear();
   activeTouchPointers.clear();

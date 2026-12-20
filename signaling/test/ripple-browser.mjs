@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {staticServer, closeStaticServer} from './static-server.mjs';
+import {writeFile,mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {builds,root,functionSource} from '../../tests/helpers/game-source.mjs';
 const out=process.env.KING_PONG_TEST_ARTIFACTS;
 if(out)await mkdir(out,{recursive:true});
-const server=createServer(async(req,res)=>{try{const f=new URL('.'+new URL(req.url,'http://localhost').pathname,root);
- if(!f.href.startsWith(root.href))throw Error();res.setHeader('Content-Type',f.pathname.endsWith('.js')?'text/javascript':'text/html');res.end(await readFile(f));
-}catch{res.writeHead(404);res.end();}});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true});
+const server = await staticServer(root);
+const browser=await chromium.launch({headless:true});
 let runs=0;const results=[],errors=[];
 try {
  for(const [platform,file] of Object.entries(builds)) {
@@ -59,4 +57,4 @@ try {
  assert.deepEqual(errors,[]);
  if(out)await writeFile(out+'/render-regressions.json',JSON.stringify({runs,results},null,2)+'\n');
  console.log(`RESULT: ${runs} rendered A/B runs; controlled display timestamps, not physical high-refresh devices.`);
-}finally{await browser.close();await new Promise(r=>server.close(r));}
+}finally{await browser.close();await closeStaticServer(server);}

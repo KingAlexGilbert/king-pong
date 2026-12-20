@@ -1,19 +1,6 @@
 import {functionRange} from './ui-integration.mjs';
 
-const hazards = `function resolveHazardCollisions() {
-  for (const h of hazards) {
-    const hit = h.type === "circle" ? resolveCircleCollision(h) : resolveRectCollision(h);
-    // A real contact owns its outgoing speed. CPU prediction calls the quiet
-    // solvers directly, and a Split collision must not cancel the primary ramp.
-    if (hit && ball !== royalSplitBall) rallyLaunchTargetSpeed = 0;
-  }
-}`;
-
 export function integrateServeMotion(source) {
-  for (const [name, code] of [['resolveHazardCollisions', hazards]]) {
-    const [start, end] = functionRange(source, name);
-    source = source.slice(0, start) + code + source.slice(end);
-  }
   // These narrow hooks also cover the native LAN engine in each platform shell.
   const edit = (name, before, after) => {
     const [start, end] = functionRange(source, name);
@@ -52,18 +39,6 @@ export function integrateServeMotion(source) {
     edit(name, header, header + '\n  suspendPointServeCountdown();');
   }
   edit('sendLanState', '    waitingForServe,', '    pointServeMs: pointServeSnapshotMs(),\n    waitingForServe,');
-  // Count only validated, newly accepted snapshots. The initial snapshot and
-  // any rematch reset cannot manufacture a local point sound.
-  edit('handleLanGuestMessage',
-    '  lanLastStateSeq = message.seq;',
-    `  const hadScoreSnapshot = lanLastStateSeq >= 0 && !gameOver;
-  const previousLeftScore = left.score, previousRightScore = right.score;
-  lanLastStateSeq = message.seq;`);
-  edit('handleLanGuestMessage',
-    '  applyLanHostState(message);',
-    `  applyLanHostState(message);
-  if (hadScoreSnapshot && mode === 2 && !onlineGameBlocked)
-    playGuestMultiplayerScoreCue(previousLeftScore, previousRightScore);`);
   edit('applyLanHostState', '  endMessage = String(state.endMessage || "").slice(0, 180);',
     '  endMessage = String(state.endMessage || "").slice(0, 180);\n  applyPointServeSnapshot(state);');
   return source;

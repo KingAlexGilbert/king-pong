@@ -31,7 +31,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -57,11 +57,21 @@ public final class MainActivity extends Activity {
     private android.net.wifi.WifiManager.MulticastLock lanMulticast;
     private boolean lanHosting, lanScanning, lanBackgrounded;
     private final android.os.Handler backgroundHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable finishLanScan = () -> {
+        lanScanning = false;
+        updateLanMulticast();
+    };
+
+    private void resetLanMulticast() {
+        backgroundHandler.removeCallbacks(finishLanScan);
+        lanHosting = lanScanning = false;
+        updateLanMulticast();
+    }
+
     private final Runnable expireBackgroundLan = () -> {
         if (!lanBackgrounded) return;
         if (localLan != null) localLan.stop();
-        lanHosting = lanScanning = false;
-        updateLanMulticast();
+        resetLanMulticast();
     };
     private boolean batteryReceiverRegistered;
     private boolean batteryPageReady;
@@ -127,7 +137,7 @@ public final class MainActivity extends Activity {
         bossAudio = new BossAudioCache(getCacheDir());
         webView.addJavascriptInterface(new BossAudioBridge(), "KingPongBossAudio");
         localLan = new LocalLan(json -> runOnUiThread(() -> {
-            if (webView != null && isGameUrl(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl())))
+            if (isGamePage())
                 webView.evaluateJavascript("window.KingPongLanReceive && window.KingPongLanReceive(" + json + ");", null);
         }));
         webView.addJavascriptInterface(new LanBridge(), "KingPongLan");
@@ -220,8 +230,7 @@ public final class MainActivity extends Activity {
         stopBatteryMonitoring();
         saveFileExecutor.shutdown();
         if (localLan != null) localLan.close();
-        lanHosting = lanScanning = false;
-        updateLanMulticast();
+        resetLanMulticast();
         if (webView != null) {
             webView.stopLoading();
             webView.removeJavascriptInterface("KingPongSaveFiles");
@@ -254,8 +263,14 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException ignored) { /* Direct IP and manual pairing remain available. */ }
     }
 
+    // Called on the UI thread, including after async picker and LAN work.
+    private boolean isGamePage() {
+        String url = webView == null ? null : webView.getUrl();
+        return url != null && isGameUrl(Uri.parse(url));
+    }
+
     private boolean qrCameraPageAllowed() {
-        return !lanBackgrounded && webView != null && isGameUrl(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl()));
+        return !lanBackgrounded && isGamePage();
     }
     private boolean landscapeRequestAvailable() {
         Configuration config = getResources().getConfiguration();
@@ -266,11 +281,11 @@ public final class MainActivity extends Activity {
                 !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode()) &&
                 config.smallestScreenWidthDp > 0 && config.smallestScreenWidthDp < 600 &&
                 getPackageManager().hasSystemFeature(PackageManager.FEATURE_SCREEN_LANDSCAPE) &&
-                isGameUrl(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl()));
+                isGamePage();
     }
 
     private void sendOrientationState() {
-        if (webView == null || !isGameUrl(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl()))) return;
+        if (!isGamePage()) return;
         boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         webView.evaluateJavascript("window.KingPongNativeOrientation={available:" + landscapeRequestAvailable() +
                 ",landscape:" + landscape + ",failed:" + orientationRequestFailed +
@@ -338,9 +353,9 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void load(String id, String capability) {
             if (!lanBridgeToken.equals(capability)) return;
             runOnUiThread(() -> {
-                if (webView == null || !isGameUrl(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl()))) return;
+                if (!isGamePage()) return;
                 bossAudio.load(id, (request, data) -> runOnUiThread(() -> {
-                    if (webView != null && isGameUrl(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl())))
+                    if (isGamePage())
                         webView.evaluateJavascript("window.KingPongBossAudioReceive && window.KingPongBossAudioReceive(" + org.json.JSONObject.quote(request) + "," + (data == null ? "null" : org.json.JSONObject.quote(data)) + ");", null);
                 }));
             });
@@ -352,9 +367,10 @@ public final class MainActivity extends Activity {
             if (!lanBridgeToken.equals(capability)) return;
             if (text == null || text.length() > LocalLan.LIMIT) return;
             runOnUiThread(() -> {
-                if (webView == null || !isGameUrl(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl()))) return;
+                if (!isGamePage()) return;
                 try {
-                    org.json.JSONObject command = new org.json.JSONObject(text);
+                    org.json.JSONObject command = LocalLan.parse(text);
+                    if (!(command.opt("generation") instanceof Integer) || command.optInt("generation") <= 0) return;
                     String op = command.optString("op");
                     // Target SDK 36: INTERNET grants LAN access. Do not request
                     // ACCESS_LOCAL_NETWORK before raising targetSdk to 37.
@@ -362,11 +378,12 @@ public final class MainActivity extends Activity {
                     if ("join".equals(op) || "close".equals(op)) lanHosting = false;
                     if ("discover".equals(op)) {
                         lanScanning = true;
-                        webView.postDelayed(() -> { lanScanning = false; updateLanMulticast(); }, 3000);
+                        backgroundHandler.removeCallbacks(finishLanScan);
+                        backgroundHandler.postDelayed(finishLanScan, 3000);
                     }
                     updateLanMulticast();
-                    localLan.handle(text);
-                } catch (org.json.JSONException ignored) { }
+                    localLan.handleCommand(command);
+                } catch (Exception ignored) { /* Ignore invalid bridge commands. */ }
             });
         }
     }
@@ -405,8 +422,7 @@ public final class MainActivity extends Activity {
     }
 
     private void sendBatteryState() {
-        if (!batteryPageReady || !batteryReceiverRegistered || webView == null ||
-                !isGameUrl(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl()))) return;
+        if (!batteryPageReady || !batteryReceiverRegistered || !isGamePage()) return;
         String presence = batteryPresence < 0 ? "null" : (batteryPresence == 1 ? "true" : "false");
         String script = "window.KingPongBattery && window.KingPongBattery.update("
                 + batteryLevel + "," + batteryCharging + "," + presence + ");";
@@ -450,7 +466,8 @@ public final class MainActivity extends Activity {
 
     public final class SaveFileBridge {
         @JavascriptInterface
-        public void postMessage(String message) {
+        public void postMessage(String message, String capability) {
+            if (!lanBridgeToken.equals(capability)) return;
             if (message == null || message.length() > SAVE_FILE_LIMIT + 64) return;
             // Bridge calls arrive off the UI thread; the picker rechecks the page after the handoff.
             runOnUiThread(() -> openSaveFilePicker(message));
@@ -458,7 +475,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openSaveFilePicker(String message) {
-        if (webView == null || !isGameUrl(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl()))) return;
+        if (!isGamePage()) return;
         String[] parts = message.split(":", 5);
         if (parts.length < 4 || !"kingpong".equals(parts[0]) || !"save".equals(parts[1])) return;
         final int id;
@@ -504,6 +521,10 @@ public final class MainActivity extends Activity {
             return;
         }
         final Uri uri = data.getData();
+        if (!"content".equals(uri.getScheme())) {
+            finishSaveFileRequest(id, "error", "");
+            return;
+        }
         final String exportText = pendingSaveExport;
         // A document provider may block, so file I/O must not stall the WebView or activity.
         saveFileExecutor.execute(() -> {
@@ -516,16 +537,19 @@ public final class MainActivity extends Activity {
                         output.write(exportText.getBytes(StandardCharsets.UTF_8));
                     }
                 } else {
-                    try (InputStream input = getContentResolver().openInputStream(uri);
-                         ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                    try (InputStream input = getContentResolver().openInputStream(uri)) {
                         if (input == null) throw new IOException("Cannot open save file");
-                        byte[] buffer = new byte[4096];
-                        int count;
-                        while ((count = input.read(buffer)) != -1) {
-                            if (output.size() + count > SAVE_FILE_LIMIT) throw new IOException("Backup too large");
-                            output.write(buffer, 0, count);
+                        byte[] bytes = new byte[SAVE_FILE_LIMIT + 1];
+                        int length = 0;
+                        while (length < bytes.length) {
+                            int n = input.read(bytes, length, bytes.length - length);
+                            if (n == -1) break;
+                            if (n == 0) throw new IOException("Empty read");
+                            length += n;
                         }
-                        imported = new String(output.toByteArray(), StandardCharsets.UTF_8);
+                        if (length > SAVE_FILE_LIMIT) throw new IOException("Backup too large");
+                        imported = StandardCharsets.UTF_8.newDecoder()
+                                .decode(ByteBuffer.wrap(bytes, 0, length)).toString();
                     }
                 }
                 final String result = imported;
@@ -546,7 +570,7 @@ public final class MainActivity extends Activity {
     }
 
     private void sendSaveFileResult(int id, String status, String text) {
-        if (webView == null || !isGameUrl(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl()))) return;
+        if (!isGamePage()) return;
         String encoded = Base64.encodeToString(text.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
         webView.evaluateJavascript("window.KingPongSaveTransfer && window.KingPongSaveTransfer.receive("
                 + id + ",'" + status + "','" + encoded + "');", null);
@@ -588,6 +612,7 @@ public final class MainActivity extends Activity {
             cancelQrCamera();
             batteryPageReady = false;
             if (localLan != null) localLan.stop();
+            resetLanMulticast();
             lastBatteryScript = null;
         }
 

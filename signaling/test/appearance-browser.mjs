@@ -1,20 +1,12 @@
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFile, writeFile, mkdir} from 'node:fs/promises';
+import {staticServer, closeStaticServer} from './static-server.mjs';
+import {writeFile, mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {builds, root} from '../../tests/helpers/game-source.mjs';
 
 const output = process.env.KING_PONG_TEST_ARTIFACTS;
 if (output) await mkdir(output, {recursive: true});
-const server = createServer(async (req, res) => {
-  try {
-    const path = new URL('.' + new URL(req.url, 'http://localhost').pathname, root);
-    if (!path.href.startsWith(root.href)) throw Error();
-    res.setHeader('Content-Type', path.pathname.endsWith('.js') ? 'text/javascript' : 'text/html');
-    res.end(await readFile(path));
-  } catch { res.writeHead(404); res.end(); }
-});
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const server = await staticServer(root);
 const browser = await chromium.launch({headless: true});
 const evidence = [], errors = [];
 let checks = 0;
@@ -141,4 +133,4 @@ try {
   assert.deepEqual(errors, []);
   if (output) await writeFile(output + '/appearance-results.json', JSON.stringify({checks, evidence}, null, 2) + '\n');
   console.log(`RESULT: ${checks} browser checks; Chromium renders all four HTML builds, not native-device validation.`);
-} finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+} finally { await browser.close(); await closeStaticServer(server); }

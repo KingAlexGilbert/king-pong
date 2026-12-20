@@ -23,7 +23,7 @@ function script(platform) {
     'paddleRelativeContact', 'paddleProfileOffset', 'paddleProfileSlopeAngle', 'paddleSurfaceX',
     'paddleIntersectsBall',
     'calculatePaddleBounceAngle', 'cpuReturnTargetAngle', 'ballSpeed', 'normalizeBallVelocity', 'hitPaddle',
-    'ballRect', 'rectsOverlap',
+    'rectsOverlapRaw', 'rectsOverlap', 'applyRectHazardImpact', 'applyCircleHazardImpact',
     'resolveRectCollision', 'resolveCircleCollision', 'resolveHazardCollisions', 'reflectYForBounds',
     'resetHazardTrapGuard',
     'registerRectHazardHit', 'forceBallOutOfHazardLoop', 'updateRallyLaunchRamp', 'clearRallyLaunchRamp',
@@ -34,7 +34,7 @@ function script(platform) {
   ];
   const definitions = ['DEFAULT_PADDLE_PROFILE', 'PLAYER_PADDLE_PROFILES', 'ENEMY_PADDLE_PROFILES',
     'BOSS_ADAPTIVE_PROFILES',
-    'CAMPAIGNS', 'BOSS_LEVEL', 'BOSS_CAMPAIGN'
+    'CAMPAIGNS', 'BOSS_LEVEL', 'BOSS_CAMPAIGN', 'FIXED_CPU_CONFIGS'
   ].map(n => constantSource(html, n)).join('\n');
   const compiled = new vm.Script(`
     const W=640,H=480,PADDLE_W=8,PADDLE_H=64,PADDLE_SPEED=7.2,PADDLE_MARGIN=32,BALL_SIZE=8,BALL_HALF=4;
@@ -81,7 +81,10 @@ function script(platform) {
 }
 
 export function harness(platform = 'Browser') {
-  const context = vm.createContext({
+  // Node 24 can expose an ordinary global without a proxy on every simulation
+  // read. Keep a fresh realm for each test, including its own Math and builtins.
+  const context = vm.createContext(vm.constants?.DONT_CONTEXTIFY);
+  Object.assign(context, {
     console,
     onlineGameBlocked: false,
     Image: class { constructor(width, height) { this.width = width; this.height = height; this.complete = true; this.naturalWidth = width; } },

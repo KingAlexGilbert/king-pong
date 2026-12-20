@@ -393,21 +393,38 @@ namespace KingPongWebView2
         private LocalLanBridge localLan;
         private readonly System.Windows.Forms.Timer backgroundLanTimer = new System.Windows.Forms.Timer();
         private readonly BossAudioCache bossAudio = new BossAudioCache();
+        // A queued notification can outlive its page or even the WebView.
+        private void PostGameScript(string script)
+        {
+            if (isClosing || IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke(new Action(async () =>
+                {
+                    try
+                    {
+                        if (isClosing || IsDisposed || webView == null) return;
+                        var core = webView.CoreWebView2;
+                        if (core != null && GamePagePolicy.IsAllowed(core.Source, gameUri))
+                            await core.ExecuteScriptAsync(script);
+                    }
+                    catch (InvalidOperationException) { } // Disposed before delivery.
+                    catch (System.Runtime.InteropServices.COMException) { } // WebView process exited.
+                }));
+            }
+            catch (InvalidOperationException) { } // Window handle already gone.
+        }
+
         private void ReceiveBossAudio(string id, string data)
         {
-            if (isClosing || IsDisposed || !IsHandleCreated) return;
-            try { BeginInvoke(new Action(async () => {
-                if (!isClosing && webView.CoreWebView2 != null && GamePagePolicy.IsAllowed(webView.CoreWebView2.Source, gameUri))
-                    await webView.CoreWebView2.ExecuteScriptAsync("window.KingPongBossAudioReceive && window.KingPongBossAudioReceive(" + LocalLanBridge.Json(id) + "," + (data == null ? "null" : "\"" + data + "\"") + ");");
-            })); } catch (InvalidOperationException) { }
+            string payload = data == null ? "null" : "\"" + data + "\"";
+            PostGameScript("window.KingPongBossAudioReceive && window.KingPongBossAudioReceive(" +
+                           LocalLanBridge.Json(id) + "," + payload + ");");
         }
+
         private void ReceiveLocalLan(string json)
         {
-            if (isClosing || IsDisposed || !IsHandleCreated) return;
-            try { BeginInvoke(new Action(async () => {
-                if (!isClosing && webView.CoreWebView2 != null && GamePagePolicy.IsAllowed(webView.CoreWebView2.Source, gameUri))
-                    await webView.CoreWebView2.ExecuteScriptAsync("window.KingPongLanReceive && window.KingPongLanReceive(" + json + ");");
-            })); } catch (InvalidOperationException) { }
+            PostGameScript("window.KingPongLanReceive && window.KingPongLanReceive(" + json + ");");
         }
 
         private void HandleWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
