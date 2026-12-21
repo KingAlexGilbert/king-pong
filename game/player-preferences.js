@@ -8,6 +8,7 @@ const PLAYER_PREFERENCE_DEFAULTS = Object.freeze({
   playInfoVisible: true,
   tapToMove: false,
   tapToMoveP2: false,
+  mousePlayer: 0, // 0 = keyboard, 1 or 2 = player using the mouse
   matchRuleId: 'classic',
   royalPowerupsEnabled: true,
   multiplayerPaddle: null,
@@ -16,6 +17,7 @@ const PLAYER_PREFERENCE_DEFAULTS = Object.freeze({
 
 function validPlayerPreference(key, value) {
   if (!Object.hasOwn(PLAYER_PREFERENCE_DEFAULTS, key)) return false;
+  if (key === 'mousePlayer') return value === 0 || value === 1 || value === 2;
   if (key === 'matchRuleId') return ['quick', 'classic', 'winTwo', 'endless'].includes(value);
   if (key.startsWith('multiplayerPaddle')) return value === null || typeof value === 'string' && /^(classic|(?:player|enemy)-(?:[2-9]|1[0-7])|boss-[0-8])$/.test(value);
   return typeof value === 'boolean';

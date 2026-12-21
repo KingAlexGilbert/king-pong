@@ -10,7 +10,7 @@ If you're looking for a feature, these are good places to start:
 
 - **Campaign and opponents:** `campaign-data.js`, `paddle-profiles.js`, `cpu-config.js`, `cpu-tracking.js` and `cpu-tactics.js`.
 - **Game rules and bosses:** `royal-gameplay.js`, `royal-rules.js`, `hazard-motion.js`, `hazard-collisions.js`, `boss-integration.mjs`, `boss-tactics.js` and `boss-powerups.js`.
-- **Graphics and controls:** `frame-loop.js`, `arena-render.js`, `arena-perspective.js`, `touch-input.js`, `gamepad-input.js` and `royal-ui.js`.
+- **Graphics and controls:** `frame-loop.js`, `arena-render.js`, `arena-perspective.js`, `touch-input.js`, `mouse-input.js`, `gamepad-input.js` and `royal-ui.js`.
 - **Online multiplayer:** `online.js`, `online-engine.js`, `online-wire.js`, `matchmaking.js`, `secure-crypto.js` and `secure-transport.js`.
 - **Connections and rooms:** `multiplayer-presence.js`, `multiplayer-safety.js`, `approval-pairing.js`, `local-lan.js`, `lan-messages.js`, `lan-qr.js` and `multiplayer-rematch.js`.
 - **Saves and options:** `save-transfer.js`, `player-preferences.js`, `level-select.js` and the localization files.

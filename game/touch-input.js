@@ -46,7 +46,8 @@ function stopTapGlide(side) {
   if (tapGlides.delete(side)) touchPaddleTargets[side] = null;
 }
 
-function cancelTapGlides() {
+function cancelPointerMoves() {
+  cancelMouseDrag();
   for (const side of tapGlides) stopTapGlide(side);
   for (const touch of activeTouchPointers.values()) touch.canTapMove = false;
 }
@@ -157,8 +158,8 @@ function cancelTwoFingerTapPointer(pointerId) {
 }
 
 function refreshTouchPaddleTargets() {
-  if (!tapGlides.has('left')) touchPaddleTargets.left = null;
-  if (!tapGlides.has('right')) touchPaddleTargets.right = null;
+  if (mouseDrag?.side !== 'left' && !tapGlides.has('left')) touchPaddleTargets.left = null;
+  if (mouseDrag?.side !== 'right' && !tapGlides.has('right')) touchPaddleTargets.right = null;
   if (paused) {
     for (const touch of activeTouchPointers.values()) {
       const paddle = paddleForTouchSide(touch.side);
@@ -182,6 +183,7 @@ function shouldServeFromTouchTap(touch) {
 
 function handleCanvasPointerDown(e) {
   if (creditsActive) return;
+  if (e.pointerType === 'mouse') return beginMouseDrag(e);
   if (e.pointerType !== "touch" && e.pointerType !== "pen") {
     return;
   }
@@ -189,6 +191,7 @@ function handleCanvasPointerDown(e) {
   setTouchInputActive();
   const point = canvasPointFromClient(e.clientX, e.clientY);
   const touchSide = sideForTouchPoint(point);
+  if (mouseDrag?.side === touchSide) cancelMouseDrag();
   const touchPaddle = paddleForTouchSide(touchSide);
   const tapMode = tapToMoveEnabled(touchSide);
   activeTouchPointers.set(e.pointerId, {
@@ -213,6 +216,7 @@ function handleCanvasPointerDown(e) {
 }
 
 function handleCanvasPointerMove(e) {
+  if (e.pointerType === 'mouse') return moveMouseDrag(e);
   if (!activeTouchPointers.has(e.pointerId)) {
     return;
   }
@@ -229,6 +233,7 @@ function handleCanvasPointerMove(e) {
 }
 
 function handleCanvasPointerUp(e) {
+  if (e.pointerType === 'mouse') return endMouseDrag(e);
   if (!activeTouchPointers.has(e.pointerId)) {
     return;
   }
@@ -250,6 +255,10 @@ function handleCanvasPointerUp(e) {
 }
 
 function handleCanvasPointerCancel(e) {
+  if (e.pointerType === 'mouse') {
+    if (mouseDrag?.id === e.pointerId && !mouseDrag.released) cancelMouseDrag();
+    return;
+  }
   if (!activeTouchPointers.has(e.pointerId)) {
     return;
   }

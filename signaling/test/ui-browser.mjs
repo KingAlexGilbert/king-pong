@@ -494,8 +494,9 @@ try {
     assert.deepEqual(await p.evaluate(() => [gameAudioEnabled('music'), gameAudioEnabled('sfx')]), [false, true]);
     await p.locator('#matchSettings summary').click();
     await p.locator('#matchHelp summary').click();
-    for (const id of ['helpKeyboard', 'helpController', 'helpTouch', 'helpPowerups']) assert.equal(await p.locator('#' +
-      id).isVisible(), true);
+    for (const id of ['helpKeyboard', 'helpPowerups']) assert.equal(await p.locator('#' + id).isVisible(), true);
+    assert.equal(await p.locator('#helpTouch').isVisible(), platform === 'Android');
+    assert.equal(await p.locator('#helpController').isVisible(), await p.evaluate(() => gamepadConnected));
     await snap(p, platform + '-structured-help');
     await p.context().close();
     pass(platform + ': rule selection, nested Campaign chapters, structured help and independent saved audio controls');

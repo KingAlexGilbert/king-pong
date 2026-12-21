@@ -27,7 +27,9 @@ for (const platform of Object.keys(builds)) {
     h.run('loadSaveSlot(0);');
     assert.equal(h.run("playerPreference('hostApprovalRequired')"), true);
     assert.deepEqual(h.json("[playerPreference('tapToMove'),playerPreference('tapToMoveP2')]"), [false,false]);
+    assert.equal(h.run("playerPreference('mousePlayer')"), 0);
     h.run(`savePlayerPreference('hostApprovalRequired', false);
+      savePlayerPreference('mousePlayer', 2);
       savePlayerPreference('tapToMove', true);
       savePlayerPreference('tapToMoveP2', false);
       savePlayerPreference('verifyPairing', true);
@@ -41,10 +43,10 @@ for (const platform of Object.keys(builds)) {
     const again = audioHarness(platform, h.data);
     again.run('loadSaveSlot(0);');
     assert.deepEqual(again.json("Object.keys(PLAYER_PREFERENCE_DEFAULTS).map(playerPreference)"),
-      [false, true, false, true, false, true, false, 'winTwo', false, 'boss-8', null]);
+      [false, true, false, true, false, true, false, 2, 'winTwo', false, 'boss-8', null]);
     assert.deepEqual(again.json('[musicVolumeLevel,saveData.muteAll]'), [.29, true]);
     const before = again.json('saveData');
-    for (const [key, value] of [['tapToMove', 'false'], ['tapToMoveP2', 1], ['hostApprovalRequired', 0], ['matchRuleId', 'invalid'], ['multiplayerPaddle', 'boss-99'], ['token', 'not-a-preference']]) {
+    for (const [key, value] of [['mousePlayer', 3], ['mousePlayer', '1'], ['tapToMove', 'false'], ['tapToMoveP2', 1], ['hostApprovalRequired', 0], ['matchRuleId', 'invalid'], ['multiplayerPaddle', 'boss-99'], ['token', 'not-a-preference']]) {
       again.run(`savePlayerPreference(${JSON.stringify(key)},${JSON.stringify(value)});`);
     }
     assert.deepEqual(again.json('saveData'), before);

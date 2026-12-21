@@ -479,6 +479,7 @@ function initRoyalUi() {
   const help = royalDisclosure('Controls & royal powerups', 'matchHelp');
   document.querySelector('.royal-selection-row .royal-help')?.remove();
   help.append(createRoyalHelp());
+  installMovementDetection();
   const onlineHelp = lanPanel.querySelector('.royal-help');
   if (onlineHelp) {
     onlineHelp.id = 'onlinePaddleHelp';
@@ -593,65 +594,71 @@ function royalPowerupHelpIcon(type) {
   return icon;
 }
 
-function createTouchSwitches() {
+function createMovementSwitches(touch) {
   const group = document.createElement('div');
-  group.id = 'touchSwitches';
-  group.hidden = true;
-  for (const [key, player] of [['tapToMove', 'P1'], ['tapToMoveP2', 'P2']]) {
+  group.id = touch ? 'touchSwitches' : 'mouseSwitches';
+  const title = touch ? 'Touchscreen' : 'Keyboard & mouse';
+  const choices = touch ? ['Slide to move', 'Tap to move'] : ['Arrow keys', 'Drag to move'];
+  const ids = touch ? ['tapToMove', 'tapToMoveP2'] : ['mouseMove', 'mouseMoveP2'];
+  ids.forEach((id, index) => {
     const row = document.createElement('div');
-    row.className = 'touch-switch';
-    row.id = key + 'Row';
+    row.className = 'movement-switch';
+    row.id = id + 'Row';
     row.setAttribute('role', 'group');
-    row.setAttribute('aria-label', player + ' · ' + localizeText('Mobile / Touch'));
-    const label = document.createElement('span');
-    label.textContent = player;
-    row.append(label);
-    for (const tap of [false, true]) {
-      const button = royalButton(key + (tap ? 'Tap' : 'Slide'), tap ? 'Tap to move' : 'Slide to move', () => {
-        if (playerPreference(key) === tap) return;
+    const player = document.createElement('span');
+    player.textContent = 'P' + (index + 1);
+    row.append(player);
+    for (const [choice, text] of choices.entries()) {
+      const suffix = touch ? (choice ? 'Tap' : 'Slide') : (choice ? 'Drag' : 'Keys');
+      const button = royalButton(id + suffix, text, () => {
+        if (button.getAttribute('aria-pressed') === 'true') return;
         clearHeldInput();
-        savePlayerPreference(key, tap);
+        if (touch) savePlayerPreference(id, Boolean(choice));
+        else savePlayerPreference('mousePlayer', choice ? index + 1 : 0);
+        touchInputActive = touch;
         updateRoyalControlHint();
       });
       row.append(button);
     }
+    row.setAttribute('aria-label', localizeText(title) + ' · ' + player.textContent);
     group.append(row);
+  });
+  const notes = document.createElement('div');
+  notes.className = 'movement-notes';
+  for (const [index, text] of (touch ?
+    ['Slide your finger up or down.', 'Tap a height to glide there.'] :
+    ['Move with W/S or ↑/↓.', 'Hold the left mouse button and drag up or down.']).entries()) {
+    const note = document.createElement('small');
+    note.id = group.id + 'Note' + index;
+    setLocalizedText(note, text);
+    notes.append(note);
   }
-  const note = document.createElement('p');
-  note.id = 'touchMoveNote';
-  setLocalizedText(note, 'Tap the height you want during a rally.');
-  group.append(note);
-  // Some WebViews report no touch points until the user touches the screen.
-  function detectTouch(event) {
-    if (event.pointerType !== 'touch') return;
-    document.body.dataset.touchControls = '';
-    window.removeEventListener('pointerdown', detectTouch, true);
-    updateRoyalControlHint();
-  }
-  if (!navigator.maxTouchPoints && !document.body.hasAttribute('data-touch-controls'))
-    window.addEventListener('pointerdown', detectTouch, true);
+  group.append(notes);
   return group;
 }
 
-function syncTouchSwitches(localPair) {
-  const group = byId('touchSwitches');
-  if (!group) return;
-  group.hidden = !(navigator.maxTouchPoints > 0 || document.body.hasAttribute('data-touch-controls'));
-  byId('helpDrag').hidden = byId('helpDragAction').hidden = !group.hidden;
-  if (group.hidden) {
-    setLocalizedText(byId('helpPauseGesture'), 'Two fingers');
-    return;
+function syncMovementSwitches(localPair, primaryTap, secondaryTap, mousePlayer) {
+  byId('helpKeyboard').hidden = !hasDesktopControls();
+  byId('helpTouch').hidden = !hasTouchControls();
+  byId('helpController').hidden = !gamepadConnected;
+  function syncRow(id, secondary, player) {
+    const row = byId(id + 'Row');
+    row.hidden = player === 2 && !localPair;
+    row.firstElementChild.hidden = !localPair;
+    row.children[1].setAttribute('aria-pressed', String(!secondary));
+    row.children[2].setAttribute('aria-pressed', String(secondary));
   }
-  byId('tapToMoveRow').firstElementChild.hidden = !localPair;
-  byId('tapToMoveP2Row').hidden = !localPair;
-  for (const key of ['tapToMove', 'tapToMoveP2']) {
-    const tap = playerPreference(key);
-    byId(key + 'Slide').setAttribute('aria-pressed', String(!tap));
-    byId(key + 'Tap').setAttribute('aria-pressed', String(tap));
-  }
-  const tapping = playerPreference('tapToMove') || localPair && playerPreference('tapToMoveP2');
-  byId('touchMoveNote').hidden = !tapping;
-  setLocalizedText(byId('helpPauseGesture'), localPair && tapping ? 'Two fingers on one side' : 'Two fingers');
+  syncRow('tapToMove', primaryTap, 1);
+  syncRow('tapToMoveP2', secondaryTap, 2);
+  syncRow('mouseMove', localPair ? mousePlayer === 1 : Boolean(mousePlayer), 1);
+  syncRow('mouseMoveP2', mousePlayer === 2, 2);
+  setLocalizedText(byId('mouseMoveKeys'), localPair ? 'W / S' : 'Arrow keys');
+  setLocalizedText(byId('mouseMoveP2Keys'), '↑ / ↓');
+  setLocalizedText(byId('mouseSwitchesNote0'), localPair ? 'P1 W/S · P2 ↑/↓' : 'Move with W/S or ↑/↓.');
+  setLocalizedText(byId('helpPauseGesture'), localPair && (primaryTap || secondaryTap) ?
+    'Two fingers on one side' : 'Two fingers');
+  byId('helpMouseServe').hidden = byId('helpMouseServeAction').hidden = !mousePlayer;
+  byId('helpTouchSides').hidden = byId('helpTouchPlayers').hidden = !localPair;
 }
 
 function createRoyalHelp() {
@@ -659,9 +666,8 @@ function createRoyalHelp() {
   content.id = 'fullControlHelp';
   content.className = 'help-grid';
   for (const [id, title, rows] of [
-      ['helpKeyboard', 'Keyboard', [
-        ['W / S', 'Move (Player 1 in local play)'],
-        ['↑ / ↓', 'Move (Player 2 in local play)'],
+      ['helpKeyboard', 'Keyboard & mouse', [
+        ['Left click', 'Serve / continue'],
         ['Space', 'Serve / continue'],
         ['P', 'Pause / resume'],
         ['R', 'Restart match'],
@@ -670,6 +676,11 @@ function createRoyalHelp() {
         ['N', 'Music'],
         ['0 / Esc', 'Title Screen']
       ]],
+      ['helpTouch', 'Touchscreen', [
+        ['Left / right side', 'Player 1 / Player 2 in local play'],
+        ['Tap', 'Serve / continue'],
+        ['Two fingers', 'Pause / resume']
+      ]],
       ['helpController', 'Controller', [
         ['Stick / D-pad', 'Move'],
         ['A', 'Serve / continue'],
@@ -677,12 +688,6 @@ function createRoyalHelp() {
         ['B', 'Restart match'],
         ['Select', 'Menu'],
         ['P1 / P2', 'One controller per local player']
-      ]],
-      ['helpTouch', 'Mobile / Touch', [
-        ['Drag', 'Move'],
-        ['Left / right side', 'Player 1 / Player 2 in local play'],
-        ['Tap', 'Serve / continue'],
-        ['Two fingers', 'Pause / resume']
       ]],
       ['helpPowerups', 'Royal Powerups', [
         ['Royal Split', 'Both balls score. The duplicate starts at 70% speed.', 'split'],
@@ -696,9 +701,13 @@ function createRoyalHelp() {
       const term = document.createElement('dt'),
         definition = document.createElement('dd');
 
-      if (key === 'Drag') {
-        term.id = 'helpDrag';
-        definition.id = 'helpDragAction';
+      if (key === 'Left click') {
+        term.id = 'helpMouseServe';
+        definition.id = 'helpMouseServeAction';
+      }
+      if (key === 'Left / right side') {
+        term.id = 'helpTouchSides';
+        definition.id = 'helpTouchPlayers';
       }
       if (key === 'Two fingers') term.id = 'helpPauseGesture';
       if (powerupType) {
@@ -717,7 +726,7 @@ function createRoyalHelp() {
       setLocalizedText(definition, description);
       list.append(term, definition);
     }
-    if (id === 'helpTouch') section.append(createTouchSwitches());
+    if (id === 'helpTouch' || id === 'helpKeyboard') section.append(createMovementSwitches(id === 'helpTouch'));
     section.append(list);
     content.append(section);
   }
@@ -840,7 +849,7 @@ function syncRoyalUi(force = false) {
   if (!force && signature === royalUiSignature) return;
   royalUiSignature = signature;
   if (title || setup || menu || paused || galleryKind || gameOver || levelCleared || campaignCleared || bossIntroActive)
-    cancelTapGlides();
+    cancelPointerMoves();
   byId('matchSetup').hidden = !setup || menu || Boolean(galleryKind);
   byId('matchMenu').hidden = !menu || Boolean(galleryKind);
   const onlineSetup = online && onlineTransportSelected;
@@ -974,23 +983,31 @@ function royalDesktopPauseVisible() {
 function updateRoyalControlHint() {
   if (typeof controlHint === 'undefined' || !controlHint || !byId('matchSetup')) return;
   const online = royalOnlineMode();
-  const touch = touchInputActive || royalPhoneViewport() || document.body.hasAttribute('data-touch-controls');
+  const touch = hasTouchControls() && (touchInputActive || !hasDesktopControls());
   const localPair = mode === 2 && !online && !document.body.classList.contains('title-active');
-  syncTouchSwitches(localPair);
   const primaryTap = playerPreference('tapToMove');
   const secondaryTap = localPair && playerPreference('tapToMoveP2');
+  const mousePlayer = playerPreference('mousePlayer');
+  syncMovementSwitches(localPair, primaryTap, secondaryTap, mousePlayer);
+  const usingMouse = showMousePrompts();
   let move = localPair ? 'P1 W/S · P2 ↑/↓' : 'W/S or ↑/↓: move';
   if (gamepadConnected) move = 'Stick / D-pad: move';
   else if (touch) {
     if (localPair && primaryTap !== secondaryTap) {
       move = primaryTap ? 'P1 Tap · P2 Drag' : 'P1 Drag · P2 Tap';
-    } else move = primaryTap ? 'Tap to move' : localPair ? 'Drag each side to move' : 'Drag to move';
+    } else move = primaryTap ? 'Tap to move' : localPair ? 'Drag each side to move' : 'Slide to move';
   }
+  if (usingMouse) move = localPair ? 'P' + mousePlayer + ' ' + localizeText('Drag to move') +
+    (mousePlayer === 1 ? ' · P2 ↑/↓' : ' · P1 W/S') : 'Drag to move';
   const manualServe = waitingForServe && !pointServeCountdownActive();
-  const action = gamepadConnected ? manualServe ? 'A: serve' : 'Start: pause' : touch ? manualServe ?
-    'Tap: serve' : 'Two fingers: pause' : manualServe ? 'Space: serve' : 'P: pause';
-  const hint = touch && !gamepadConnected && manualServe && (primaryTap || secondaryTap) ?
-    action : move + ' · ' + action;
+  let hint;
+  if (usingMouse) hint = manualServe ? 'Click to serve' : move;
+  else {
+    let action = manualServe ? 'Space: serve' : 'P: pause';
+    if (gamepadConnected) action = manualServe ? 'A: serve' : 'Start: pause';
+    else if (touch) action = manualServe ? 'Tap: serve' : 'Two fingers: pause';
+    hint = touch && !gamepadConnected && manualServe && (primaryTap || secondaryTap) ? action : move + ' · ' + action;
+  }
   royalText(controlHint, onlineMatchFlowBlocksPlay() ? '' : online && !lanConnected ? 'Menu (M)' : hint);
   for (const [id, current] of [
       ['helpKeyboard', !gamepadConnected && !touch],

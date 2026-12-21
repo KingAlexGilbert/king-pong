@@ -1429,20 +1429,20 @@ body.royal-panel-open .match-footer #controlHint {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
 }
 
-.touch-switch {
+.movement-switch {
   display: flex;
   align-items: stretch;
   margin-bottom: 10px;
 }
 
-.touch-switch span {
+.movement-switch span {
   align-self: center;
   margin-right: 8px;
   font-size: 12px;
   color: #dec7f0;
 }
 
-.touch-switch button {
+.movement-switch button {
   flex: 1 1 0;
   min-width: 0;
   padding: 6px;
@@ -1451,20 +1451,31 @@ body.royal-panel-open .match-footer #controlHint {
   overflow-wrap: anywhere;
 }
 
-.touch-switch button:focus-visible {
+.movement-switch button:focus-visible {
   outline: 2px solid white;
   outline-offset: 1px;
   z-index: 1;
 }
 
-#touchMoveNote {
-  color: #e8decb;
-  margin: 0 0 12px;
-  font-size: 12px;
-  line-height: 1.5;
+.movement-notes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 14px;
+  color: #d3c7df;
 }
 
-.match-card .touch-switch button[aria-pressed="true"]:enabled,
+.movement-notes small {
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+#helpKeyboard dl {
+  grid-template-columns: minmax(68px, 1fr) minmax(0, 2fr);
+}
+
+.match-card .movement-switch button[aria-pressed="true"]:enabled,
 .match-rule-options button[aria-pressed="true"],
 #onlinePowerups[aria-pressed="true"] {
   background: #191006;

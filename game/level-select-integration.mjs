@@ -26,7 +26,7 @@ export function integrateLevelSelect(source) {
   const next = source.includes('"TAP: next level"') ? 'TAP: next level' : 'SPACE: next level';
   const back = next.startsWith('TAP:') ? 'TAP: Level Select' : 'SPACE / TAP / A: Level Select';
   edit('drawOverlay', `    drawText("${next}", W / 2, H / 2 + 38, 14);`,
-    `    drawText(isLevelSelectEncounter() ? "${back}" : "${next}", W / 2, H / 2 + 38, 14);`);
+    `    drawText(mouse ? "Click to continue" : isLevelSelectEncounter() ? "${back}" : "${next}", W / 2, H / 2 + 38, 14);`);
   const before = 'titleJumpButton.addEventListener("click", () => {\n  showTitleScreen();\n});';
   const after = 'titleJumpButton.addEventListener("click", () => {\n  returnFromCampaignEncounter();\n});';
   if (!source.includes(after)) {

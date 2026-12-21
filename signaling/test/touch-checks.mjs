@@ -10,12 +10,14 @@ export async function checkTouchControls(page, platform) {
   assert.equal(await switches.isVisible(), platform === 'Android', platform + ' mouse-only visibility');
   await desktop.locator('#matchHelp summary').dispatchEvent('pointerdown', {pointerType:'touch'});
   assert.ok(await switches.isVisible(), 'first touch reveals controls even with zero reported touch points');
+  assert.ok(await desktop.locator('#mouseSwitches').isVisible(), 'hybrid retains desktop options');
   await desktop.context().close();
 
   const p = await page(platform, {hasTouch:true, viewport:{width:844,height:390}});
   const tap = id => p.locator('#' + id).tap({timeout:5000});
   await tap('menuToggle');
   await tap('matchHelp summary');
+  assert.equal(await p.locator('#helpKeyboard').isVisible(), false, 'touch-only menu');
   assert.equal(await p.locator('#tapToMoveSlide').getAttribute('aria-pressed'), 'true');
   assert.equal(await p.locator('#tapToMoveP2Row').isVisible(), false);
   await tap('tapToMoveTap');
@@ -24,6 +26,11 @@ export async function checkTouchControls(page, platform) {
   await tap('tapToMoveSlide');
   assert.equal(await p.locator('#tapToMoveTap').getAttribute('aria-pressed'), 'false');
   await tap('tapToMoveTap');
+  await p.mouse.click(2, 2);
+  assert.ok(await p.locator('#helpKeyboard').isVisible(), 'hardware mouse reveals desktop controls');
+  await p.locator('#mouseMoveDrag').click();
+  assert.equal(await p.locator('#tapToMoveTap').getAttribute('aria-pressed'), 'true');
+  await p.locator('#mouseMoveKeys').click();
   await p.reload();
   assert.equal(await p.evaluate(() => playerPreference('tapToMove')), true);
   await tap('titleCampaignButton');

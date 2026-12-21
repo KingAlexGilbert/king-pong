@@ -237,6 +237,7 @@ function installMultiplayerSafety() {
     if (tapGlides.size) prepareTapGlides(pads, networked);
     const previousLeft = left.y, previousRight = right.y;
     updatePaddles(pads);
+    if (mouseDrag && !isLanGuestActive()) finishMouseStep();
     if (!networked && tapGlides.size) {
       if (tapGlides.has('left')) left.y = clamp(left.y, previousLeft - TAP_STEP, previousLeft + TAP_STEP);
       if (tapGlides.has('right')) right.y = clamp(right.y, previousRight - TAP_STEP, previousRight + TAP_STEP);

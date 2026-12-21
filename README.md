@@ -24,17 +24,21 @@ Choose **Play Online** to find another player automatically, or create/join a pr
 
 [Play King Pong on GitHub Pages](https://kingalexgilbert.github.io/king-pong/demo/)
 
-The browser version supports keyboard, controller, and touch controls. For the best mobile experience, use landscape mode.
+Open **Menu → Controls & royal powerups** to change movement for the current save slot.
+The menu shows the controls your device supports. Hybrid devices show both groups.
 
-On a touchscreen, open **Menu → Controls & royal powerups → Mobile / Touch**.
-**Slide to move** is the default. **Tap to move** glides the paddle to the height
-you tap during play. Tap again to change direction. A tap still serves or
-continues when prompted. Your choice is saved per slot.
+- **Keyboard & mouse** defaults to **Arrow keys** (↑/↓ or W/S). Choose **Drag to move**
+  to hold the left mouse button anywhere on the court and drag up or down.
+  Click to serve or continue. Use the on-screen buttons to pause and resume.
+- **Touchscreen** defaults to **Slide to move**. Slide your finger up or down, or choose
+  **Tap to move** to glide to a height. Tap again to redirect. A tap still serves or
+  continues when prompted.
 
-In local two-player games each player can choose independently. When either uses
-Tap, you can tap opposite halves simultaneously. Tap with two fingers on the same
-half to pause. In network games each device uses its own primary setting and
-the existing multiplayer speed limit.
+Local players can each choose a touch mode. Either player can take the mouse while
+the other keeps their keys (P1 W/S, P2 ↑/↓). When either uses Tap, tap opposite
+halves simultaneously to move both paddles, or tap with two fingers on the
+same half to pause. Network games use the local device’s settings and the existing
+multiplayer speed limit.
 
 Browser save data is stored locally and is separate from the Android, Windows, and Linux versions.
 

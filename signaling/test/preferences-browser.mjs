@@ -1,3 +1,4 @@
+import {checkMouseControls} from './mouse-checks.mjs';
 import {checkTouchControls} from './touch-checks.mjs';
 import assert from 'node:assert/strict';
 import {staticServer, closeStaticServer} from './static-server.mjs';
@@ -56,6 +57,8 @@ async function page(platform = 'Browser', options = {}) {
 }
 try {
   for (const platform of Object.keys(builds)) {
+    await checkMouseControls(page, platform);
+    pass(platform + ": default keys, mouse-only play, release, local pair and network ownership");
     await checkTouchControls(page, platform);
     pass(platform + ": touch visibility, controls, serve, glide, retargeting and per-player saves");
   }

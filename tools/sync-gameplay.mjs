@@ -30,6 +30,7 @@ const script = iconSources() + [
   'royal-audio.js',
   'boss-audio.js',
   'player-preferences.js',
+  'mouse-input.js',
   'arena-perspective.js',
   'royal-ui.js',
   'multiplayer-safety.js',
