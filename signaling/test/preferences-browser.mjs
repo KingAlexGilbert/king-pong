@@ -1,3 +1,4 @@
+import {checkMovementFairness} from './movement-fairness.mjs';
 import {checkMouseControls} from './mouse-checks.mjs';
 import {checkTouchControls} from './touch-checks.mjs';
 import assert from 'node:assert/strict';
@@ -57,10 +58,12 @@ async function page(platform = 'Browser', options = {}) {
 }
 try {
   for (const platform of Object.keys(builds)) {
+    await checkMovementFairness(page, platform);
+    pass(platform + ": movement speed, travel time and paddle isolation in 182 input scenarios");
     await checkMouseControls(page, platform);
-    pass(platform + ": default keys, mouse-only play, release, local pair and network ownership");
+    pass(platform + ": combined keyboard and mouse, click actions, release, local pair and network ownership");
     await checkTouchControls(page, platform);
-    pass(platform + ": touch visibility, controls, serve, glide, retargeting and per-player saves");
+    pass(platform + ": touch visibility, controls, serve, glide, retargeting and save slots");
   }
   for (const platform of Object.keys(builds)) {
     const p = await page(platform);
@@ -164,6 +167,11 @@ try {
     const y=right.y;onlineUpdatePlayerPaddles([{axes:[0,1],buttons:[]}]);result.controller=right.y>y;
     const rect=canvas.getBoundingClientRect(),leftBefore=left.y,rightBefore=right.y;
     const pointer={pointerType:'touch',pointerId:7,clientX:rect.x+rect.width*.15,clientY:rect.y+rect.height*.4,preventDefault(){}};
+    // The fixture changes match state between frames. Input stays blocked
+    // behind setup until the same UI sync used by the live loop runs.
+    handleCanvasPointerDown(pointer);
+    result.blockedBySetup = !byId('matchSetup').hidden && !activeTouchPointers.has(pointer.pointerId);
+    syncRoyalUi(true);
     handleCanvasPointerDown(pointer);handleCanvasPointerMove({...pointer,clientY:pointer.clientY+30});
     updatePlayerPaddles([]);result.drag=right.y>rightBefore&&left.y===leftBefore;
     handleCanvasPointerCancel(pointer);
@@ -187,7 +195,8 @@ try {
   assert.ok(paddles.every(r=>r[3]<0&&r[4]>0));
   assert.ok(frames.guest.findIndex(r=>r[0]==='effects')>frames.guest.findLastIndex(r=>r[0]==='score'));
   assert.ok(frames.guest.filter(r=>['hazards','effects','ball'].includes(r[0])).every(r=>r[0]==='ball'?r[2]<0:r[1]<0));
-  assert.ok(frames.keyboard&&frames.touch&&frames.controller&&frames.drag);
+  assert.ok(frames.blockedBySetup, 'setup blocks game touches');
+  assert.ok(frames.keyboard&&frames.touch&&frames.controller&&frames.drag, 'input works after setup closes');
   assert.deepEqual(frames.perspectives,[true,false,false,true,true,false,false,true,false,false,false]);
   assert.equal(frames.disconnected,false);
   assert.deepEqual(frames.goal,[1,0]);assert.deepEqual(frames.guestGoal,[1,0]);

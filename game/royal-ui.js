@@ -594,70 +594,30 @@ function royalPowerupHelpIcon(type) {
   return icon;
 }
 
-function createMovementSwitches(touch) {
-  const group = document.createElement('div');
-  group.id = touch ? 'touchSwitches' : 'mouseSwitches';
-  const title = touch ? 'Touchscreen' : 'Keyboard & mouse';
-  const choices = touch ? ['Slide to move', 'Tap to move'] : ['Arrow keys', 'Drag to move'];
-  const ids = touch ? ['tapToMove', 'tapToMoveP2'] : ['mouseMove', 'mouseMoveP2'];
-  ids.forEach((id, index) => {
-    const row = document.createElement('div');
-    row.className = 'movement-switch';
-    row.id = id + 'Row';
-    row.setAttribute('role', 'group');
-    const player = document.createElement('span');
-    player.textContent = 'P' + (index + 1);
-    row.append(player);
-    for (const [choice, text] of choices.entries()) {
-      const suffix = touch ? (choice ? 'Tap' : 'Slide') : (choice ? 'Drag' : 'Keys');
-      const button = royalButton(id + suffix, text, () => {
-        if (button.getAttribute('aria-pressed') === 'true') return;
-        clearHeldInput();
-        if (touch) savePlayerPreference(id, Boolean(choice));
-        else savePlayerPreference('mousePlayer', choice ? index + 1 : 0);
-        touchInputActive = touch;
-        updateRoyalControlHint();
-      });
-      row.append(button);
-    }
-    row.setAttribute('aria-label', localizeText(title) + ' · ' + player.textContent);
-    group.append(row);
+function addTouchSwitch(section) {
+  const toggle = royalButton('tapToMove', 'Touch-to-move', () => {
+    clearHeldInput();
+    savePlayerPreference('tapToMove', !playerPreference('tapToMove'));
+    updateRoyalControlHint();
   });
-  const notes = document.createElement('div');
-  notes.className = 'movement-notes';
-  for (const [index, text] of (touch ?
-    ['Slide your finger up or down.', 'Tap a height to glide there.'] :
-    ['Move with W/S or ↑/↓.', 'Hold the left mouse button and drag up or down.']).entries()) {
-    const note = document.createElement('small');
-    note.id = group.id + 'Note' + index;
-    setLocalizedText(note, text);
-    notes.append(note);
-  }
-  group.append(notes);
-  return group;
+  const note = document.createElement('p');
+  note.id = 'tapToMoveNote';
+  setLocalizedText(note, 'Drag anytime. Turn this on to also tap where you want the paddle to go.');
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-describedby', note.id);
+  section.append(toggle, note);
 }
 
-function syncMovementSwitches(localPair, primaryTap, secondaryTap, mousePlayer) {
+function syncControlHelp(localPair, tapEnabled) {
   byId('helpKeyboard').hidden = !hasDesktopControls();
   byId('helpTouch').hidden = !hasTouchControls();
   byId('helpController').hidden = !gamepadConnected;
-  function syncRow(id, secondary, player) {
-    const row = byId(id + 'Row');
-    row.hidden = player === 2 && !localPair;
-    row.firstElementChild.hidden = !localPair;
-    row.children[1].setAttribute('aria-pressed', String(!secondary));
-    row.children[2].setAttribute('aria-pressed', String(secondary));
-  }
-  syncRow('tapToMove', primaryTap, 1);
-  syncRow('tapToMoveP2', secondaryTap, 2);
-  syncRow('mouseMove', localPair ? mousePlayer === 1 : Boolean(mousePlayer), 1);
-  syncRow('mouseMoveP2', mousePlayer === 2, 2);
-  setLocalizedText(byId('mouseMoveKeys'), localPair ? 'W / S' : 'Arrow keys');
-  setLocalizedText(byId('mouseMoveP2Keys'), '↑ / ↓');
-  setLocalizedText(byId('mouseSwitchesNote0'), localPair ? 'P1 W/S · P2 ↑/↓' : 'Move with W/S or ↑/↓.');
-  setLocalizedText(byId('helpPauseGesture'), localPair && (primaryTap || secondaryTap) ?
+  byId('tapToMove').setAttribute('aria-checked', String(tapEnabled));
+  setLocalizedText(byId('helpMoveKeys'), localPair ? 'P1 W/S · P2 ↑/↓' : 'Move with W/S or ↑/↓.');
+  setLocalizedText(byId('helpMouseDrag'), localPair ? 'Drag up or down on your half of the court.' :
+    'Hold the left mouse button and drag up or down.');
+  setLocalizedText(byId('helpPauseGesture'), localPair && tapEnabled ?
     'Two fingers on one side' : 'Two fingers');
-  byId('helpMouseServe').hidden = byId('helpMouseServeAction').hidden = !mousePlayer;
   byId('helpTouchSides').hidden = byId('helpTouchPlayers').hidden = !localPair;
 }
 
@@ -667,7 +627,9 @@ function createRoyalHelp() {
   content.className = 'help-grid';
   for (const [id, title, rows] of [
       ['helpKeyboard', 'Keyboard & mouse', [
-        ['Left click', 'Serve / continue'],
+        ['Arrow keys', 'Move with W/S or ↑/↓.'],
+        ['Drag to move', 'Hold the left mouse button and drag up or down.'],
+        ['Left click', 'Serve / continue / resume'],
         ['Space', 'Serve / continue'],
         ['P', 'Pause / resume'],
         ['R', 'Restart match'],
@@ -701,10 +663,8 @@ function createRoyalHelp() {
       const term = document.createElement('dt'),
         definition = document.createElement('dd');
 
-      if (key === 'Left click') {
-        term.id = 'helpMouseServe';
-        definition.id = 'helpMouseServeAction';
-      }
+      if (key === 'Arrow keys') definition.id = 'helpMoveKeys';
+      if (key === 'Drag to move') definition.id = 'helpMouseDrag';
       if (key === 'Left / right side') {
         term.id = 'helpTouchSides';
         definition.id = 'helpTouchPlayers';
@@ -726,7 +686,7 @@ function createRoyalHelp() {
       setLocalizedText(definition, description);
       list.append(term, definition);
     }
-    if (id === 'helpTouch' || id === 'helpKeyboard') section.append(createMovementSwitches(id === 'helpTouch'));
+    if (id === 'helpTouch') addTouchSwitch(section);
     section.append(list);
     content.append(section);
   }
@@ -985,28 +945,23 @@ function updateRoyalControlHint() {
   const online = royalOnlineMode();
   const touch = hasTouchControls() && (touchInputActive || !hasDesktopControls());
   const localPair = mode === 2 && !online && !document.body.classList.contains('title-active');
-  const primaryTap = playerPreference('tapToMove');
-  const secondaryTap = localPair && playerPreference('tapToMoveP2');
-  const mousePlayer = playerPreference('mousePlayer');
-  syncMovementSwitches(localPair, primaryTap, secondaryTap, mousePlayer);
+  const tapEnabled = playerPreference('tapToMove');
+  syncControlHelp(localPair, tapEnabled);
   const usingMouse = showMousePrompts();
   let move = localPair ? 'P1 W/S · P2 ↑/↓' : 'W/S or ↑/↓: move';
   if (gamepadConnected) move = 'Stick / D-pad: move';
-  else if (touch) {
-    if (localPair && primaryTap !== secondaryTap) {
-      move = primaryTap ? 'P1 Tap · P2 Drag' : 'P1 Drag · P2 Tap';
-    } else move = primaryTap ? 'Tap to move' : localPair ? 'Drag each side to move' : 'Slide to move';
-  }
-  if (usingMouse) move = localPair ? 'P' + mousePlayer + ' ' + localizeText('Drag to move') +
-    (mousePlayer === 1 ? ' · P2 ↑/↓' : ' · P1 W/S') : 'Drag to move';
+  else if (touch) move = tapEnabled ? 'Drag or tap to move' : localPair ? 'Drag each side to move' : 'Slide to move';
   const manualServe = waitingForServe && !pointServeCountdownActive();
   let hint;
-  if (usingMouse) hint = manualServe ? 'Click to serve' : move;
-  else {
+  if (usingMouse) {
+    const drag = localPair ? 'Drag each side to move' : 'Drag to move';
+    hint = paused ? 'Pause / resume' : gameOver || campaignCleared ? 'Click to retry' :
+      levelCleared ? 'Click to continue' : manualServe ? 'Click or press Space to serve' : move + ' · ' + drag;
+  } else {
     let action = manualServe ? 'Space: serve' : 'P: pause';
     if (gamepadConnected) action = manualServe ? 'A: serve' : 'Start: pause';
     else if (touch) action = manualServe ? 'Tap: serve' : 'Two fingers: pause';
-    hint = touch && !gamepadConnected && manualServe && (primaryTap || secondaryTap) ? action : move + ' · ' + action;
+    hint = touch && !gamepadConnected && manualServe ? action : move + ' · ' + action;
   }
   royalText(controlHint, onlineMatchFlowBlocksPlay() ? '' : online && !lanConnected ? 'Menu (M)' : hint);
   for (const [id, current] of [

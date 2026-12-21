@@ -41,7 +41,7 @@ async function prompt(p, platform, expected = true) {
     window.testCanvasText.length = 0;
     renderFrame(0, performance.now());
     return {waitingForServe, text: window.testCanvasText,
-      prompt: localizeText(platform === 'Android' ? 'TAP TO SERVE' : 'SPACE TO SERVE')};
+      prompt: localizeText(navigator.maxTouchPoints ? 'Tap to serve' : 'Click or press Space to serve')};
   }, platform);
   assert.equal(state.waitingForServe, expected);
   assert.equal(state.text.filter(text => text === state.prompt).length, expected ? 1 : 0,

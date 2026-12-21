@@ -229,23 +229,23 @@ function installMultiplayerSafety() {
     onlineManualLanSelected = false;
     byId('classicLanDialog').hidden = true;
   }, true);
-  // Limit local tap glides only. Networked play caps every input source,
-  // including combined keyboard/gamepad input, at the original shared speed.
+  // One speed limit per human paddle per tick, after all input sources.
   const updatePaddles = updatePlayerPaddles;
   window.updatePlayerPaddles = (pads = getConnectedGamepads()) => {
-    const networked = mode === 2 && (isLanHostActive() || isLanGuestActive());
-    if (tapGlides.size) prepareTapGlides(pads, networked);
+    const guest = isLanGuestActive();
+    if (tapGlides.size) prepareTapGlides(pads, guest || isLanHostActive());
     const previousLeft = left.y, previousRight = right.y;
     updatePaddles(pads);
-    if (mouseDrag && !isLanGuestActive()) finishMouseStep();
-    if (!networked && tapGlides.size) {
-      if (tapGlides.has('left')) left.y = clamp(left.y, previousLeft - TAP_STEP, previousLeft + TAP_STEP);
-      if (tapGlides.has('right')) right.y = clamp(right.y, previousRight - TAP_STEP, previousRight + TAP_STEP);
-    }
-    if (networked) {
-      left.y = clamp(left.y, previousLeft - PADDLE_SPEED, previousLeft + PADDLE_SPEED);
+    left.y = clamp(left.y, previousLeft - PADDLE_SPEED, previousLeft + PADDLE_SPEED);
+    clampPaddleToVisiblePlayfield(left);
+    if (mode === 2) {
       right.y = clamp(right.y, previousRight - PADDLE_SPEED, previousRight + PADDLE_SPEED);
-      clampPaddleToVisiblePlayfield(left); clampPaddleToVisiblePlayfield(right);
+      clampPaddleToVisiblePlayfield(right);
+    }
+    // A guest must send the final movement before releasing the target.
+    if (!guest) {
+      if (mouseDrag) finishMouseStep();
+      if (touchDrags.size) finishTouchStep();
     }
   };
   let gate = new KingPongInputGate(), packetGate = new KingPongInputGate(), packetSeq = 0, room = '', actionSeq = -1, sentAction = 0;

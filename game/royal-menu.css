@@ -1429,44 +1429,35 @@ body.royal-panel-open .match-footer #controlHint {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
 }
 
-.movement-switch {
+#tapToMove {
   display: flex;
-  align-items: stretch;
-  margin-bottom: 10px;
-}
-
-.movement-switch span {
-  align-self: center;
-  margin-right: 8px;
-  font-size: 12px;
-  color: #dec7f0;
-}
-
-.movement-switch button {
-  flex: 1 1 0;
-  min-width: 0;
-  padding: 6px;
-  line-height: 1.35;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  text-align: left;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
-.movement-switch button:focus-visible {
-  outline: 2px solid white;
-  outline-offset: 1px;
-  z-index: 1;
+#tapToMove::after {
+  content: "";
+  flex: 0 0 38px;
+  height: 22px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 11px 50%, #eee5f5 7px, transparent 8px) #554c61;
 }
 
-.movement-notes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin: 0 0 14px;
+#tapToMove[aria-checked="true"]::after {
+  background: radial-gradient(circle at 27px 50%, #211607 7px, transparent 8px) #ffd469;
+}
+
+#tapToMoveNote {
   color: #d3c7df;
-}
-
-.movement-notes small {
-  font-size: 11px;
+  margin: 8px 0 14px;
+  font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -1475,7 +1466,7 @@ body.royal-panel-open .match-footer #controlHint {
   grid-template-columns: minmax(68px, 1fr) minmax(0, 2fr);
 }
 
-.match-card .movement-switch button[aria-pressed="true"]:enabled,
+#tapToMove[aria-checked="true"],
 .match-rule-options button[aria-pressed="true"],
 #onlinePowerups[aria-pressed="true"] {
   background: #191006;

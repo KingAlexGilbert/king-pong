@@ -32,32 +32,46 @@ function paddleForTouchSide(side) {
   return side === "right" ? right : left;
 }
 
-// A guest owns the right paddle but uses this device's primary preference.
-// Only two people sharing one screen need a separate P2 setting.
-function tapToMoveEnabled(side) {
-  return playerPreference(side === 'right' && mode === 2 && !royalOnlineMode() ? 'tapToMoveP2' : 'tapToMove');
-}
-
-const TAP_SLOP_PX = 16;
-const TAP_STEP = 3 * PADDLE_SPEED; // 20 ticks at 60 Hz to cross the full 416-unit range.
+// Classify a tap only on release. Dragging never waits for a timer.
+const TOUCH_DRAG_PX = 4;
+const SERVE_TAP_PX = 16;
+const TOUCH_TAP_MS = 240;
+const TOUCH_REGRIP_MS = 120;
+const lastDragEnd = {left: -Infinity, right: -Infinity};
+const touchDrags = new Map();
 const tapGlides = new Set();
 
 function stopTapGlide(side) {
   if (tapGlides.delete(side)) touchPaddleTargets[side] = null;
 }
 
+function stopTouchDrag(side) {
+  if (touchDrags.delete(side)) touchPaddleTargets[side] = null;
+}
+
 function cancelPointerMoves() {
   cancelMouseDrag();
   for (const side of tapGlides) stopTapGlide(side);
-  for (const touch of activeTouchPointers.values()) touch.canTapMove = false;
+  for (const side of touchDrags.keys()) stopTouchDrag(side);
+  for (const touch of activeTouchPointers.values()) {
+    touch.canTapMove = false;
+    touch.canDrag = false;
+  }
+  lastDragEnd.left = lastDragEnd.right = -Infinity;
+}
+
+// A flick can start and finish between frames. Consume its last movement
+// once, at the usual speed, then stop. A cancelled flick never moves.
+function finishTouchStep() {
+  for (const [side, touch] of touchDrags) {
+    if (touch.released) stopTouchDrag(side);
+    else touch.pending = false;
+  }
 }
 
 function canTapMoveNow() {
-  return !paused && !hasResumeCountdown() && !creditsActive && !bossIntroActive &&
-    !gameOver && !levelCleared && !campaignCleared && !customPreviewActive &&
-    (!waitingForServe || pointServeCountdownActive()) && (mode !== 2 || !onlineGameBlocked) &&
-    !document.body.classList.contains('title-active') && !royalInputModal() &&
-    !galleryKind && byId('matchMenu').hidden;
+  return !paused && !waitingForServe && !gameOver && !levelCleared &&
+    !campaignCleared && !customPreviewActive && courtInputAvailable();
 }
 
 // Keep one destination per paddle after release. Use the normal local/guest
@@ -77,7 +91,8 @@ function prepareTapGlides(pads, networked) {
     touchPaddleTargets[side] = goal;
     // Wait for the host to catch up to prediction before releasing a guest's input.
     const actual = networked && side === 'right' ? guestSnapshots[guestSnapshots.length - 1]?.view.right.y : null;
-    if (paddleForTouchSide(side).y === goal && (actual == null || Math.abs(actual - goal) < 0.01))
+    // State snapshots round to hundredths of a game unit.
+    if (Math.abs(paddleForTouchSide(side).y - goal) < .01 && (actual == null || Math.abs(actual - goal) < .01))
       stopTapGlide(side);
   }
 }
@@ -97,7 +112,8 @@ function beginTwoFingerTapCandidate() {
   // Two local players can tap opposite halves at the same time. A two-finger
   // gesture on one half still pauses, and pause/resume stays unchanged for Slide.
   const first = touches[0][1], second = touches[1][1];
-  if (first.side !== second.side && (first.canTapMove || second.canTapMove)) {
+  if (first.dragging || second.dragging ||
+      (first.side !== second.side && playerPreference('tapToMove') && !paused)) {
     twoFingerTapCandidate = null;
     return;
   }
@@ -157,100 +173,97 @@ function cancelTwoFingerTapPointer(pointerId) {
   }
 }
 
-function refreshTouchPaddleTargets() {
-  if (mouseDrag?.side !== 'left' && !tapGlides.has('left')) touchPaddleTargets.left = null;
-  if (mouseDrag?.side !== 'right' && !tapGlides.has('right')) touchPaddleTargets.right = null;
-  if (paused) {
-    for (const touch of activeTouchPointers.values()) {
-      const paddle = paddleForTouchSide(touch.side);
-      touch.startGameY = touch.y;
-      touch.startPaddleY = paddle ? paddle.y : touch.y - PADDLE_H / 2;
-    }
-    return;
-  }
-  for (const touch of activeTouchPointers.values()) {
-    if (touch.tapMode) continue;
-    const deltaY = touch.y - touch.startGameY;
-    const targetY = touch.startPaddleY + deltaY * TOUCH_DRAG_GAIN;
-    touchPaddleTargets[touch.side] = clamp(targetY, 0, H - PADDLE_H);
-  }
-}
-
-function shouldServeFromTouchTap(touch) {
-  const elapsed = performance.now() - touch.startTime;
-  return touchTravelDistance(touch) < TAP_SLOP_PX && elapsed < 330 && (waitingForServe || levelCleared || campaignCleared || gameOver);
-}
-
 function handleCanvasPointerDown(e) {
-  if (creditsActive) return;
   if (e.pointerType === 'mouse') return beginMouseDrag(e);
-  if (e.pointerType !== "touch" && e.pointerType !== "pen") {
-    return;
-  }
+  if ((e.pointerType !== 'touch' && e.pointerType !== 'pen') || !courtInputAvailable()) return;
   e.preventDefault();
   setTouchInputActive();
   const point = canvasPointFromClient(e.clientX, e.clientY);
-  const touchSide = sideForTouchPoint(point);
-  if (mouseDrag?.side === touchSide) cancelMouseDrag();
-  const touchPaddle = paddleForTouchSide(touchSide);
-  const tapMode = tapToMoveEnabled(touchSide);
+  const side = sideForTouchPoint(point);
+  const now = performance.now();
+  if (mouseDrag?.side === side) cancelMouseDrag();
+  stopTapGlide(side);
+  if (touchDrags.get(side)?.released) stopTouchDrag(side);
+
+  // Overlapping fingers on a paddle are a regrip or a pause gesture. Neither
+  // may submit a destination. Opposite halves stay independent in local play.
+  let overlap = false;
+  for (const other of activeTouchPointers.values()) {
+    if (other.side !== side) continue;
+    overlap = true;
+    other.canTapMove = other.canServe = false;
+  }
   activeTouchPointers.set(e.pointerId, {
-    tapMode,
-    canTapMove: tapMode && canTapMoveNow(),
-    side: touchSide,
-    x: point.x,
-    y: point.y,
-    startGameY: point.y,
-    startPaddleY: touchPaddle ? touchPaddle.y : point.y - PADDLE_H / 2,
-    startClientX: e.clientX,
-    startClientY: e.clientY,
-    endClientX: e.clientX,
-    endClientY: e.clientY,
-    startTime: performance.now()
+    side, startTime: now, startClientX: e.clientX, startClientY: e.clientY,
+    startGameY: point.y, startPaddleY: paddleForTouchSide(side).y,
+    canDrag: !paused && !gameOver && !levelCleared && !campaignCleared,
+    canServe: !overlap && !paused && !pointServeCountdownActive() &&
+      (waitingForServe || levelCleared || campaignCleared || gameOver),
+    canTapMove: !overlap && playerPreference('tapToMove') && canTapMoveNow() &&
+      now - lastDragEnd[side] >= TOUCH_REGRIP_MS
   });
   beginTwoFingerTapCandidate();
-  refreshTouchPaddleTargets();
-  try {
-    canvas.setPointerCapture(e.pointerId);
-  } catch {}
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
 }
 
 function handleCanvasPointerMove(e) {
   if (e.pointerType === 'mouse') return moveMouseDrag(e);
-  if (!activeTouchPointers.has(e.pointerId)) {
-    return;
-  }
-  e.preventDefault();
-  const point = canvasPointFromClient(e.clientX, e.clientY);
   const touch = activeTouchPointers.get(e.pointerId);
-  touch.x = point.x;
-  touch.y = point.y;
+  if (!touch) return;
+  e.preventDefault();
   touch.endClientX = e.clientX;
   touch.endClientY = e.clientY;
-  if (touch.canTapMove && touchTravelDistance(touch) >= TAP_SLOP_PX) touch.canTapMove = false;
   updateTwoFingerTapCandidate(e.pointerId, e.clientX, e.clientY);
-  refreshTouchPaddleTargets();
+  if (!touch.dragging && touchTravelDistance(touch) < (touch.canServe ? SERVE_TAP_PX : TOUCH_DRAG_PX)) return;
+  touch.dragging = true;
+  touch.canTapMove = touch.canServe = false;
+  if (!touch.canDrag || paused) return;
+  const side = touch.side;
+  const y = canvasPointFromClient(e.clientX, e.clientY).y;
+  const owner = touchDrags.get(side);
+  if (owner && owner !== touch && !owner.released) {
+    // Do not pull the paddle back toward a second finger's original position.
+    touch.startGameY = y;
+    touch.startPaddleY = paddleForTouchSide(side).y;
+    return;
+  }
+  if (twoFingerTapCandidate) twoFingerTapCandidate.valid = false;
+  touch.pending = true;
+  touchDrags.set(side, touch);
+  touchPaddleTargets[side] = clamp(touch.startPaddleY + (y - touch.startGameY) * TOUCH_DRAG_GAIN, 0, H - PADDLE_H);
+}
+
+function releaseTouch(touch, cancelled) {
+  const side = touch.side;
+  if (touchDrags.get(side) !== touch) return;
+  lastDragEnd[side] = performance.now();
+  if (touch.pending && !cancelled) touch.released = true;
+  else stopTouchDrag(side);
+  for (const other of activeTouchPointers.values()) {
+    if (other.side === side) other.startPaddleY = paddleForTouchSide(side).y;
+  }
 }
 
 function handleCanvasPointerUp(e) {
   if (e.pointerType === 'mouse') return endMouseDrag(e);
-  if (!activeTouchPointers.has(e.pointerId)) {
-    return;
-  }
-  e.preventDefault();
   const touch = activeTouchPointers.get(e.pointerId);
+  if (!touch) return;
+  e.preventDefault();
   touch.endClientX = e.clientX;
   touch.endClientY = e.clientY;
-  const consumedByTwoFingerTap = finishTwoFingerTapPointer(e.pointerId, e.clientX, e.clientY);
+  const consumed = finishTwoFingerTapPointer(e.pointerId, e.clientX, e.clientY);
   activeTouchPointers.delete(e.pointerId);
-  refreshTouchPaddleTargets();
-  if (consumedByTwoFingerTap) return;
-  if (touch.canTapMove && canTapMoveNow() && touchTravelDistance(touch) < TAP_SLOP_PX) {
+  releaseTouch(touch, false);
+  if (consumed || touch.dragging || !courtInputAvailable()) return;
+  const elapsed = performance.now() - touch.startTime;
+  if (touch.canServe && !paused && elapsed < 330 && touchTravelDistance(touch) < SERVE_TAP_PX &&
+      (waitingForServe || levelCleared || campaignCleared || gameOver)) {
+    requestServeOrContinue();
+  } else if (touch.canTapMove && elapsed <= TOUCH_TAP_MS &&
+      touchTravelDistance(touch) < TOUCH_DRAG_PX && canTapMoveNow()) {
     const bounds = visiblePlayfieldBounds();
     touchPaddleTargets[touch.side] = clamp(touch.startGameY - PADDLE_H / 2, bounds.top, bounds.bottom - PADDLE_H);
     tapGlides.add(touch.side);
-  } else if (shouldServeFromTouchTap(touch)) {
-    requestServeOrContinue();
   }
 }
 
@@ -259,10 +272,9 @@ function handleCanvasPointerCancel(e) {
     if (mouseDrag?.id === e.pointerId && !mouseDrag.released) cancelMouseDrag();
     return;
   }
-  if (!activeTouchPointers.has(e.pointerId)) {
-    return;
-  }
+  const touch = activeTouchPointers.get(e.pointerId);
+  if (!touch) return;
   cancelTwoFingerTapPointer(e.pointerId);
   activeTouchPointers.delete(e.pointerId);
-  refreshTouchPaddleTargets();
+  releaseTouch(touch, true);
 }

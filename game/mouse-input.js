@@ -30,10 +30,24 @@ function installMovementDetection() {
     if (media.addEventListener) media.addEventListener('change', refresh);
     else media.addListener?.(refresh);
   }
+  // A fast swipe can prime browser fling handling and swallow the next
+  // button click. Only claim movement on the canvas, never menu scrolling.
+  canvas.addEventListener('touchmove', event => {
+    if (event.cancelable && activeTouchPointers.size) event.preventDefault();
+  }, {passive: false});
+  window.addEventListener('click', clickCourt);
+  window.addEventListener('pointercancel', () => { courtPress = null; });
   window.addEventListener('pointerdown', event => {
-    if (event.pointerType === 'touch' && !observedTouch) {
+    courtPress = null;
+    if (event.pointerType === 'mouse' && event.button === 0 && onCourt(event)) {
+      const action = courtAction();
+      if (action) courtPress = {action, x: event.clientX, y: event.clientY};
+    }
+    if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+      const refresh = !observedTouch || !touchInputActive;
       observedTouch = true;
-      changed();
+      touchInputActive = true;
+      if (refresh) changed();
     } else if (event.pointerType === 'mouse') {
       const refresh = !observedMouse || touchInputActive;
       observedMouse = true;
@@ -45,6 +59,14 @@ function installMovementDetection() {
   window.addEventListener('keydown', event => {
     if (event.isComposing || event.target.closest?.('input,textarea,select,[contenteditable]')) return;
     if (!isMovementKey(event.key) && event.key !== 'Tab') return;
+    // A new key press takes over that paddle, even if the mouse is still down.
+    if (mouseDrag && !event.repeat && isMovementKey(event.key)) {
+      const localPair = mode === 2 && !royalOnlineMode();
+      if (!localPair || (mouseDrag.side === 'right') === event.key.startsWith('Arrow')) {
+        cancelMouseDrag();
+        courtPress = null;
+      }
+    }
     const refresh = !observedKeys || touchInputActive;
     observedKeys = true;
     touchInputActive = false;
@@ -56,25 +78,46 @@ function isMovementKey(key) {
   return key === 'ArrowUp' || key === 'ArrowDown' || key === 'w' || key === 'W' || key === 's' || key === 'S';
 }
 
-// A single system mouse can belong to either player, never both. In a network
-// game the device controls its own paddle, including the mirrored guest.
-function mousePaddleSide() {
-  const player = playerPreference('mousePlayer');
-  if (!player || !hasDesktopControls()) return null;
-  if (isLanGuestActive()) return 'right';
-  return mode === 2 && !royalOnlineMode() && player === 2 ? 'right' : 'left';
+// The browser sends a click after pointerup, even after some drags and taps.
+// Arm only a real left press on the court (including the empty side margins).
+// The action must still be the same on release. A rally ending under a held
+// button must never retry or skip a level.
+const MOUSE_CLICK_SLOP = 10;
+let courtPress = null;
+
+function courtInputAvailable() {
+  return !creditsActive && !bossIntroActive && !saveConfirmation && !hasResumeCountdown() &&
+    !document.body.classList.contains('title-active') && !royalActiveDialog() &&
+    !(mode === 2 && (onlineGameBlocked || onlineMatchFlowBlocksPlay() || multiplayerSuspended()));
+}
+
+function courtAction() {
+  if (!courtInputAvailable()) return null;
+  if (paused) return 'resume';
+  if (gameOver || campaignCleared) return 'retry';
+  if (levelCleared) return 'continue';
+  return waitingForServe && !pointServeCountdownActive() ? 'serve' : null;
+}
+
+function onCourt(event) {
+  if (event.target === canvas) return true;
+  if (event.target !== document.body && event.target !== document.documentElement) return false;
+  const rect = canvas.getBoundingClientRect();
+  return event.clientY >= rect.top && event.clientY <= rect.bottom;
+}
+
+function clickCourt(event) {
+  const press = courtPress;
+  courtPress = null;
+  if (!press || event.button !== 0 || event.pointerType && event.pointerType !== 'mouse' ||
+      !onCourt(event) || Math.hypot(event.clientX - press.x, event.clientY - press.y) >= MOUSE_CLICK_SLOP ||
+      press.action !== courtAction()) return;
+  if (press.action === 'resume') requestTogglePause();
+  else requestServeOrContinue();
 }
 
 function showMousePrompts() {
-  return !gamepadConnected && !touchInputActive && Boolean(mousePaddleSide());
-}
-
-function acceptsGameKey(key) {
-  if (!isMovementKey(key)) return true;
-  const side = mousePaddleSide();
-  if (!side) return true;
-  if (mode !== 2 || royalOnlineMode()) return false;
-  return side === 'left' ? key.startsWith('Arrow') : !key.startsWith('Arrow');
+  return hasDesktopControls() && !gamepadConnected && !touchInputActive;
 }
 
 function cancelMouseDrag() {
@@ -86,20 +129,18 @@ function cancelMouseDrag() {
 }
 
 function beginMouseDrag(event) {
-  if (event.button !== 0 || event.target !== canvas || paused || hasResumeCountdown() ||
-      bossIntroActive || saveConfirmation || galleryKind || royalInputModal() ||
-      document.body.classList.contains('title-active') || document.body.classList.contains('royal-panel-open') ||
-      mode === 2 && (onlineGameBlocked || onlineMatchFlowBlocksPlay() || multiplayerRematchVisible())) return;
-  const side = mousePaddleSide();
-  if (!side) return;
+  if (event.button !== 0 || event.target !== canvas || !courtInputAvailable() ||
+      paused || gameOver || levelCleared || campaignCleared) return;
+  // Pick the paddle once, at grab time. Crossing the center never switches players.
+  const side = sideForTouchPoint(canvasPointFromClient(event.clientX, event.clientY));
   for (const touch of activeTouchPointers.values()) if (touch.side === side) return;
   event.preventDefault();
   cancelMouseDrag();
   stopTapGlide(side);
+  stopTouchDrag(side);
   mouseDrag = {
     id: event.pointerId, side, x: event.clientX, y: event.clientY,
     startY: paddleForTouchSide(side).y, scale: H / Math.max(1, canvas.getBoundingClientRect().height),
-    action: waitingForServe || gameOver || levelCleared || campaignCleared,
     moved: false, pending: false, released: false
   };
   try { canvas.setPointerCapture(event.pointerId); } catch {}
@@ -110,7 +151,8 @@ function moveMouseDrag(event) {
   if (!drag || drag.id !== event.pointerId || drag.released) return;
   if (!(event.buttons & 1)) return cancelMouseDrag();
   const dy = event.clientY - drag.y;
-  if (!drag.moved && Math.hypot(event.clientX - drag.x, dy) < 3) return;
+  if (!drag.moved && Math.hypot(event.clientX - drag.x, dy) < (courtPress ? MOUSE_CLICK_SLOP : 3)) return;
+  courtPress = null;
   drag.moved = true;
   drag.pending = true;
   // Relative movement keeps the paddle still on press, wherever the grab starts.
@@ -125,7 +167,9 @@ function finishMouseStep() {
 // Native LAN guests send input without running local paddle prediction.
 // Deliver a quick drag before clearing its target, even on a skipped send tick.
 function sendGuestPaddleInput(gamepads) {
-  sendLanInput(gamepads, Boolean(mouseDrag?.released));
+  if (tapGlides.size && (onlineNativeTransport || !onlineHasState)) prepareTapGlides(gamepads, true);
+  sendLanInput(gamepads, Boolean(mouseDrag?.released || touchDrags.get('right')?.released));
+  if (touchDrags.size) finishTouchStep();
   if (mouseDrag) finishMouseStep();
 }
 
@@ -138,6 +182,4 @@ function endMouseDrag(event) {
     return;
   }
   cancelMouseDrag();
-  if (!drag.moved && drag.action && (waitingForServe || gameOver || levelCleared || campaignCleared))
-    requestServeOrContinue();
 }

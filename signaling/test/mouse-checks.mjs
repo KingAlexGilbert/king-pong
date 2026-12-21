@@ -6,7 +6,6 @@ export async function checkMouseControls(page, platform) {
   const p = await page(platform);
   p.setDefaultTimeout(5000);
   const click = id => p.locator('#' + id).click();
-  const selected = id => p.locator('#' + id).getAttribute('aria-pressed');
   const tick = () => p.evaluate(() => { updatePlayerPaddles([]); return [left.y, right.y]; });
   async function court() {
     const box = await p.locator('#game').boundingBox();
@@ -16,19 +15,15 @@ export async function checkMouseControls(page, platform) {
   await click('menuToggle');
   await click('matchHelp summary');
   assert.ok(await p.locator('#helpKeyboard').isVisible());
-  assert.equal(await selected('mouseMoveKeys'), 'true');
-  assert.equal(await p.locator('#mouseMoveP2Row').isVisible(), false);
-  assert.equal(await p.locator('#helpMouseServe').isVisible(), false);
+  assert.equal(await p.locator('#helpKeyboard button').count(), 0);
+  assert.match(await p.locator('#helpMoveKeys').innerText(), /W\/S/);
+  assert.match(await p.locator('#helpMouseDrag').innerText(), /left mouse button/);
+  // An old save should never keep either input disabled.
+  await p.evaluate(() => { saveData.mousePlayer = 1; saveProgressNow(); });
   await p.reload();
   await click('titleCampaignButton');
   let [x,y] = await court();
   const [start] = await tick();
-  await p.mouse.click(x,y);
-  assert.ok(await p.evaluate(() => waitingForServe), 'mouse is opt-in');
-  await p.mouse.down();
-  await p.mouse.move(x,y+40);
-  await p.mouse.up();
-  assert.equal((await tick())[0], start);
   await p.keyboard.down('w');
   assert.ok((await tick())[0] < start);
   await p.keyboard.up('w');
@@ -36,22 +31,12 @@ export async function checkMouseControls(page, platform) {
   assert.equal((await tick())[0], start);
   await p.keyboard.up('ArrowDown');
 
-  await p.reload();
-  await click('menuToggle');
-  await click('matchHelp summary');
-  await click('mouseMoveDrag');
-  assert.equal(await selected('mouseMoveDrag'), 'true');
-  assert.ok(await p.locator('#helpMouseServe').isVisible());
-  await p.reload();
-  assert.equal(await p.evaluate(() => playerPreference('mousePlayer')), 1);
-  await click('titleCampaignButton');
-  [x,y] = await court();
   assert.ok(await p.evaluate(() => {
     const text = [];
     const draw = ctx.fillText;
     ctx.fillText = value => text.push(value);
     try { drawOverlay(); } finally { ctx.fillText = draw; }
-    return text.includes(localizeText('Click to serve'));
+    return text.includes(localizeText('Click or press Space to serve'));
   }), 'the court gives a mouse prompt');
   await p.mouse.move(x,y-55);
   await p.mouse.down();
@@ -65,34 +50,56 @@ export async function checkMouseControls(page, platform) {
   assert.equal((await tick())[0], after, 'hover does not move the paddle');
   await p.mouse.click(x,y,{button:'right'});
   assert.ok(await p.evaluate(() => waitingForServe));
-  await p.mouse.click(x,y);
-  assert.equal(await p.evaluate(() => waitingForServe), false);
+  async function shakyClick() {
+    await p.mouse.move(x,y);
+    await p.mouse.down();
+    await p.mouse.move(x+4,y+1);
+    await p.mouse.up();
+  }
+  await shakyClick();
+  assert.equal(await p.evaluate(() => waitingForServe), false, 'minor jitter still serves');
   await p.keyboard.down('ArrowUp');
-  assert.equal((await tick())[0], after, 'movement keys are inactive in mouse mode');
+  assert.ok((await tick())[0] < after, 'keyboard works immediately after dragging');
   await p.keyboard.up('ArrowUp');
   await p.mouse.down();
   await p.mouse.move(x,y-30);
-  assert.ok((await tick())[0] < after);
+  const [dragY] = await tick();
+  assert.ok(dragY < start);
+  await p.keyboard.down('s');
+  assert.ok((await tick())[0] > dragY, 'keyboard takes over a held drag');
+  await p.keyboard.up('s');
+  await p.mouse.up();
+  await p.mouse.down();
   await p.mouse.move(1,1);
   await p.mouse.up();
   await tick();
   assert.ok(await p.evaluate(() => !mouseDrag && touchPaddleTargets.left === null && !paused),
     'release outside the court clears the target without clicking the toolbar');
-  await p.evaluate(() => { gameOver = waitingForServe = true; syncRoyalUi(true); });
+  await p.evaluate(() => { left.score = currentLevel().goal - 1; pointForPlayer(); syncRoyalUi(true); });
+  assert.ok(await p.evaluate(() => levelCleared));
+  await shakyClick();
+  assert.deepEqual(await p.evaluate(() => [levelIndex, levelCleared, waitingForServe]), [1,false,true],
+    'one click continues exactly one level without serving');
+  const box = await p.locator('#game').boundingBox();
+  await p.mouse.click(box.x > 10 ? box.x/2 : x, y);
+  assert.equal(await p.evaluate(() => waitingForServe), false, 'serve from the play area');
+  await p.evaluate(() => { right.score = currentLevel().goal - 1; pointForCpu(); syncRoyalUi(true); });
+  assert.ok(await p.evaluate(() => gameOver));
   await p.mouse.click(x,y);
-  assert.equal(await p.evaluate(() => gameOver), false, 'click to retry');
+  assert.deepEqual(await p.evaluate(() => [gameOver,waitingForServe]), [false,true], 'click to retry');
+  await p.mouse.click(x,y);
   await click('matchPause');
   assert.ok(await p.evaluate(() => paused));
-  await click('matchPause');
-  assert.ok(await p.evaluate(() => !paused || hasResumeCountdown()));
+  await p.mouse.click(x,y);
+  assert.ok(await p.evaluate(() => hasResumeCountdown()), 'click to resume');
+  await p.mouse.click(x,y);
+  assert.ok(await p.evaluate(() => hasResumeCountdown()), 'click cannot skip the countdown');
 
   await p.reload();
   await click('titleLocalButton');
   await click('setupMenuButton');
   await click('matchHelp summary');
-  await click('mouseMoveP2Drag');
-  assert.equal(await selected('mouseMoveKeys'), 'true', 'only one mouse owner');
-  assert.equal(await selected('mouseMoveP2Drag'), 'true');
+  assert.match(await p.locator('#helpMouseDrag').innerText(), /your half/);
   await p.evaluate(() => {
     startTwoPlayerMode(true,false);
     hideTitleScreen();
@@ -105,7 +112,7 @@ export async function checkMouseControls(page, platform) {
   await p.keyboard.down('w');
   await p.mouse.move(x,y);
   await p.mouse.down();
-  await p.mouse.move(x,y+40);
+  await p.mouse.move(100,y+40);
   const [leftY,rightY] = await tick();
   assert.ok(leftY < a && rightY > b, 'simultaneous keys and drag');
   await p.keyboard.up('w');
@@ -114,6 +121,12 @@ export async function checkMouseControls(page, platform) {
   await p.mouse.up();
   assert.deepEqual(await tick(), [leftY,rightY], 'focus loss cancels drag');
 
+  await p.mouse.move(180,y);
+  await p.mouse.down();
+  await p.mouse.move(x,y+40);
+  const [newLeft,newRight] = await tick();
+  assert.ok(newLeft > leftY && newRight === rightY, 'grab on left stays left after crossing center');
+  await p.mouse.up();
   for (const role of ['host','guest']) {
     const [center,speed] = await p.evaluate(role => {
       lanConnected = true;
