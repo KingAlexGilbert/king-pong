@@ -1081,6 +1081,10 @@ Object.entries({
 }));
 
 Object.entries({
+  'Slide to move': ['Desliza para mover','Glisser pour bouger','Zum Bewegen wischen','Deslize para mover','Scorri per muovere','Veeg om te bewegen','スライドで移動','밀어서 이동','滑动移动'],
+  'Tap to move': ['Toca para mover','Toucher pour bouger','Zum Bewegen tippen','Toque para mover','Tocca per muovere','Tik om te bewegen','タップで移動','탭하여 이동','点按移动'],
+  'Tap the height you want during a rally.': ['Durante el juego, toca a la altura deseada.','Pendant l’échange, touchez la hauteur voulue.','Tippe im Ballwechsel auf die gewünschte Höhe.','Durante a troca, toque na altura desejada.','Durante lo scambio, tocca all’altezza desiderata.','Tik tijdens de rally op de gewenste hoogte.','ラリー中に移動したい高さをタップします。','랠리 중 원하는 높이를 탭하세요.','回合中点按想要的高度。'],
+  'Two fingers on one side': ['Dos dedos en un lado','Deux doigts du même côté','Zwei Finger auf einer Seite','Dois dedos no mesmo lado','Due dita sullo stesso lato','Twee vingers aan één kant','同じ側に指2本','한쪽에 두 손가락','同侧双指'],
   'Rematch': ['Revancha','Revanche','Revanche','Revanche','Rivincita','Rematch','再戦','재대결','再战'],
   'YOU WON!': ['¡GANASTE!','VOUS AVEZ GAGNÉ !','DU HAST GEWONNEN!','VOCÊ VENCEU!','HAI VINTO!','JE HEBT GEWONNEN!','あなたの勝ち！','승리했습니다!','你赢了！'],
   'YOU LOST!': ['¡PERDISTE!','VOUS AVEZ PERDU !','DU HAST VERLOREN!','VOCÊ PERDEU!','HAI PERSO!','JE HEBT VERLOREN!','あなたの負け！','패배했습니다!','你输了！'],

@@ -1,3 +1,4 @@
+import {checkTouchControls} from './touch-checks.mjs';
 import assert from 'node:assert/strict';
 import {staticServer, closeStaticServer} from './static-server.mjs';
 import {
@@ -54,6 +55,10 @@ async function page(platform = 'Browser', options = {}) {
   return p;
 }
 try {
+  for (const platform of Object.keys(builds)) {
+    await checkTouchControls(page, platform);
+    pass(platform + ": touch visibility, controls, serve, glide, retargeting and per-player saves");
+  }
   for (const platform of Object.keys(builds)) {
     const p = await page(platform);
     await p.evaluate(() => {

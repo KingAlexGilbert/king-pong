@@ -32,6 +32,55 @@ function paddleForTouchSide(side) {
   return side === "right" ? right : left;
 }
 
+// A guest owns the right paddle but uses this device's primary preference.
+// Only two people sharing one screen need a separate P2 setting.
+function tapToMoveEnabled(side) {
+  return playerPreference(side === 'right' && mode === 2 && !royalOnlineMode() ? 'tapToMoveP2' : 'tapToMove');
+}
+
+const TAP_SLOP_PX = 16;
+const TAP_STEP = 3 * PADDLE_SPEED; // 20 ticks at 60 Hz to cross the full 416-unit range.
+const tapGlides = new Set();
+
+function stopTapGlide(side) {
+  if (tapGlides.delete(side)) touchPaddleTargets[side] = null;
+}
+
+function cancelTapGlides() {
+  for (const side of tapGlides) stopTapGlide(side);
+  for (const touch of activeTouchPointers.values()) touch.canTapMove = false;
+}
+
+function canTapMoveNow() {
+  return !paused && !hasResumeCountdown() && !creditsActive && !bossIntroActive &&
+    !gameOver && !levelCleared && !campaignCleared && !customPreviewActive &&
+    (!waitingForServe || pointServeCountdownActive()) && (mode !== 2 || !onlineGameBlocked) &&
+    !document.body.classList.contains('title-active') && !royalInputModal() &&
+    !galleryKind && byId('matchMenu').hidden;
+}
+
+// Keep one destination per paddle after release. Use the normal local/guest
+// input path so the host still enforces the same limit as slide controls.
+function prepareTapGlides(pads, networked) {
+  const bounds = visiblePlayfieldBounds();
+  for (const side of tapGlides) {
+    const primary = networked || side === 'left';
+    const arrows = side === 'right' || mode !== 2 || networked;
+    if ((primary && (keys.has('w') || keys.has('W') || keys.has('s') || keys.has('S'))) ||
+        (arrows && (keys.has('ArrowUp') || keys.has('ArrowDown'))) ||
+        gamepadVertical(pads[primary ? 0 : 1])) {
+      stopTapGlide(side);
+      continue;
+    }
+    const goal = clamp(touchPaddleTargets[side], bounds.top, bounds.bottom - PADDLE_H);
+    touchPaddleTargets[side] = goal;
+    // Wait for the host to catch up to prediction before releasing a guest's input.
+    const actual = networked && side === 'right' ? guestSnapshots[guestSnapshots.length - 1]?.view.right.y : null;
+    if (paddleForTouchSide(side).y === goal && (actual == null || Math.abs(actual - goal) < 0.01))
+      stopTapGlide(side);
+  }
+}
+
 function touchTravelDistance(touch) {
   return Math.hypot((touch.endClientX ?? touch.startClientX) - touch.startClientX, (touch.endClientY ?? touch
     .startClientY) - touch.startClientY);
@@ -44,6 +93,13 @@ function beginTwoFingerTapCandidate() {
   }
   if (activeTouchPointers.size !== 2) return;
   const touches = Array.from(activeTouchPointers.entries());
+  // Two local players can tap opposite halves at the same time. A two-finger
+  // gesture on one half still pauses, and pause/resume stays unchanged for Slide.
+  const first = touches[0][1], second = touches[1][1];
+  if (first.side !== second.side && (first.canTapMove || second.canTapMove)) {
+    twoFingerTapCandidate = null;
+    return;
+  }
   const startGap = Math.abs(touches[0][1].startTime - touches[1][1].startTime);
   const bothStationary = touches.every(([, touch]) => touchTravelDistance(touch) <= TWO_FINGER_TAP_MAX_MOVEMENT_PX);
   if (startGap > TWO_FINGER_TAP_MAX_START_GAP_MS || !bothStationary) {
@@ -101,8 +157,8 @@ function cancelTwoFingerTapPointer(pointerId) {
 }
 
 function refreshTouchPaddleTargets() {
-  touchPaddleTargets.left = null;
-  touchPaddleTargets.right = null;
+  if (!tapGlides.has('left')) touchPaddleTargets.left = null;
+  if (!tapGlides.has('right')) touchPaddleTargets.right = null;
   if (paused) {
     for (const touch of activeTouchPointers.values()) {
       const paddle = paddleForTouchSide(touch.side);
@@ -112,6 +168,7 @@ function refreshTouchPaddleTargets() {
     return;
   }
   for (const touch of activeTouchPointers.values()) {
+    if (touch.tapMode) continue;
     const deltaY = touch.y - touch.startGameY;
     const targetY = touch.startPaddleY + deltaY * TOUCH_DRAG_GAIN;
     touchPaddleTargets[touch.side] = clamp(targetY, 0, H - PADDLE_H);
@@ -119,11 +176,8 @@ function refreshTouchPaddleTargets() {
 }
 
 function shouldServeFromTouchTap(touch) {
-  const dx = touch.endClientX - touch.startClientX;
-  const dy = touch.endClientY - touch.startClientY;
-  const distance = Math.hypot(dx, dy);
   const elapsed = performance.now() - touch.startTime;
-  return distance < 16 && elapsed < 330 && (waitingForServe || levelCleared || campaignCleared || gameOver);
+  return touchTravelDistance(touch) < TAP_SLOP_PX && elapsed < 330 && (waitingForServe || levelCleared || campaignCleared || gameOver);
 }
 
 function handleCanvasPointerDown(e) {
@@ -136,7 +190,10 @@ function handleCanvasPointerDown(e) {
   const point = canvasPointFromClient(e.clientX, e.clientY);
   const touchSide = sideForTouchPoint(point);
   const touchPaddle = paddleForTouchSide(touchSide);
+  const tapMode = tapToMoveEnabled(touchSide);
   activeTouchPointers.set(e.pointerId, {
+    tapMode,
+    canTapMove: tapMode && canTapMoveNow(),
     side: touchSide,
     x: point.x,
     y: point.y,
@@ -166,6 +223,7 @@ function handleCanvasPointerMove(e) {
   touch.y = point.y;
   touch.endClientX = e.clientX;
   touch.endClientY = e.clientY;
+  if (touch.canTapMove && touchTravelDistance(touch) >= TAP_SLOP_PX) touch.canTapMove = false;
   updateTwoFingerTapCandidate(e.pointerId, e.clientX, e.clientY);
   refreshTouchPaddleTargets();
 }
@@ -181,7 +239,12 @@ function handleCanvasPointerUp(e) {
   const consumedByTwoFingerTap = finishTwoFingerTapPointer(e.pointerId, e.clientX, e.clientY);
   activeTouchPointers.delete(e.pointerId);
   refreshTouchPaddleTargets();
-  if (!consumedByTwoFingerTap && shouldServeFromTouchTap(touch)) {
+  if (consumedByTwoFingerTap) return;
+  if (touch.canTapMove && canTapMoveNow() && touchTravelDistance(touch) < TAP_SLOP_PX) {
+    const bounds = visiblePlayfieldBounds();
+    touchPaddleTargets[touch.side] = clamp(touch.startGameY - PADDLE_H / 2, bounds.top, bounds.bottom - PADDLE_H);
+    tapGlides.add(touch.side);
+  } else if (shouldServeFromTouchTap(touch)) {
     requestServeOrContinue();
   }
 }

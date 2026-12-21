@@ -6,6 +6,8 @@ const PLAYER_PREFERENCE_DEFAULTS = Object.freeze({
   originalBossMusic: true,
   showConnectionType: false,
   playInfoVisible: true,
+  tapToMove: false,
+  tapToMoveP2: false,
   matchRuleId: 'classic',
   royalPowerupsEnabled: true,
   multiplayerPaddle: null,

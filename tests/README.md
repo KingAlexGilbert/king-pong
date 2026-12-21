@@ -9,6 +9,12 @@ npm ci --prefix signaling
 npx --prefix signaling playwright install chromium
 ```
 
+The browser job uses Ubuntu 26.04 and the Playwright version locked in
+`signaling/package-lock.json`. Dependabot checks for Playwright updates on
+weekdays. Review the browser job on each update PR before merging. When
+upgrading the runner image, check [Playwright's supported systems](https://playwright.dev/docs/intro#system-requirements)
+first and change the image in a separate PR.
+
 ## Running Tests
 
 The main runner is `tools/test.mjs`. Choose the group that fits what you changed:

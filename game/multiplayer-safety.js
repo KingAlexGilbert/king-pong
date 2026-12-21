@@ -229,15 +229,21 @@ function installMultiplayerSafety() {
     onlineManualLanSelected = false;
     byId('classicLanDialog').hidden = true;
   }, true);
-  // Clamp the result of the existing movement code, only for networked paddles.
-  // This also bounds combined keyboard/gamepad input and touch targets for both players.
+  // Limit local tap glides only. Networked play caps every input source,
+  // including combined keyboard/gamepad input, at the original shared speed.
   const updatePaddles = updatePlayerPaddles;
-  window.updatePlayerPaddles = (...args) => {
+  window.updatePlayerPaddles = (pads = getConnectedGamepads()) => {
     const networked = mode === 2 && (isLanHostActive() || isLanGuestActive());
-    const previous = [left.y, right.y]; updatePaddles(...args);
+    if (tapGlides.size) prepareTapGlides(pads, networked);
+    const previousLeft = left.y, previousRight = right.y;
+    updatePaddles(pads);
+    if (!networked && tapGlides.size) {
+      if (tapGlides.has('left')) left.y = clamp(left.y, previousLeft - TAP_STEP, previousLeft + TAP_STEP);
+      if (tapGlides.has('right')) right.y = clamp(right.y, previousRight - TAP_STEP, previousRight + TAP_STEP);
+    }
     if (networked) {
-      left.y = clamp(left.y, previous[0] - PADDLE_SPEED, previous[0] + PADDLE_SPEED);
-      right.y = clamp(right.y, previous[1] - PADDLE_SPEED, previous[1] + PADDLE_SPEED);
+      left.y = clamp(left.y, previousLeft - PADDLE_SPEED, previousLeft + PADDLE_SPEED);
+      right.y = clamp(right.y, previousRight - PADDLE_SPEED, previousRight + PADDLE_SPEED);
       clampPaddleToVisiblePlayfield(left); clampPaddleToVisiblePlayfield(right);
     }
   };

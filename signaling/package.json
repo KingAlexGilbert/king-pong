@@ -33,7 +33,7 @@
   },
   "devDependencies": {
     "miniflare": "5.20261006.1-alpha",
-    "playwright": "1.55.1",
+    "playwright": "1.66.1",
     "wrangler": "^4.149.0"
   },
   "overrides": {

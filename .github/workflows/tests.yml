@@ -52,7 +52,8 @@ jobs:
 
   online:
     name: Browser Multiplayer and Signaling
-    runs-on: ubuntu-latest
+    # Keep the browser dependency set stable when GitHub moves ubuntu-latest.
+    runs-on: ubuntu-26.04
     env:
       WRANGLER_SEND_METRICS: "false"
     defaults:
@@ -74,7 +75,7 @@ jobs:
       - name: Validate Worker deployment bundle
         run: npm run check
       - name: Install test browser
-        run: npx playwright install --with-deps chromium
+        run: npx --no-install playwright install --with-deps chromium
       - name: Run every standard browser regression gate
         run: node ../tools/test.mjs browser --browser-jobs=2
       - name: Run extended release checks

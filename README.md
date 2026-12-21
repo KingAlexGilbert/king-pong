@@ -26,6 +26,16 @@ Choose **Play Online** to find another player automatically, or create/join a pr
 
 The browser version supports keyboard, controller, and touch controls. For the best mobile experience, use landscape mode.
 
+On a touchscreen, open **Menu → Controls & royal powerups → Mobile / Touch**.
+**Slide to move** is the default. **Tap to move** glides the paddle to the height
+you tap during play. Tap again to change direction. A tap still serves or
+continues when prompted. Your choice is saved per slot.
+
+In local two-player games each player can choose independently. When either uses
+Tap, you can tap opposite halves simultaneously. Tap with two fingers on the same
+half to pause. In network games each device uses its own primary setting and
+the existing multiplayer speed limit.
+
 Browser save data is stored locally and is separate from the Android, Windows, and Linux versions.
 
 ## Gameplay Demo

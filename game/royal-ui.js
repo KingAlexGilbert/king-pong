@@ -593,6 +593,67 @@ function royalPowerupHelpIcon(type) {
   return icon;
 }
 
+function createTouchSwitches() {
+  const group = document.createElement('div');
+  group.id = 'touchSwitches';
+  group.hidden = true;
+  for (const [key, player] of [['tapToMove', 'P1'], ['tapToMoveP2', 'P2']]) {
+    const row = document.createElement('div');
+    row.className = 'touch-switch';
+    row.id = key + 'Row';
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', player + ' · ' + localizeText('Mobile / Touch'));
+    const label = document.createElement('span');
+    label.textContent = player;
+    row.append(label);
+    for (const tap of [false, true]) {
+      const button = royalButton(key + (tap ? 'Tap' : 'Slide'), tap ? 'Tap to move' : 'Slide to move', () => {
+        if (playerPreference(key) === tap) return;
+        clearHeldInput();
+        savePlayerPreference(key, tap);
+        updateRoyalControlHint();
+      });
+      row.append(button);
+    }
+    group.append(row);
+  }
+  const note = document.createElement('p');
+  note.id = 'touchMoveNote';
+  setLocalizedText(note, 'Tap the height you want during a rally.');
+  group.append(note);
+  // Some WebViews report no touch points until the user touches the screen.
+  function detectTouch(event) {
+    if (event.pointerType !== 'touch') return;
+    document.body.dataset.touchControls = '';
+    window.removeEventListener('pointerdown', detectTouch, true);
+    updateRoyalControlHint();
+  }
+  if (!navigator.maxTouchPoints && !document.body.hasAttribute('data-touch-controls'))
+    window.addEventListener('pointerdown', detectTouch, true);
+  return group;
+}
+
+function syncTouchSwitches(localPair) {
+  const group = byId('touchSwitches');
+  if (!group) return;
+  group.hidden = !(navigator.maxTouchPoints > 0 || document.body.hasAttribute('data-touch-controls'));
+  byId('helpDrag').hidden = byId('helpDragAction').hidden = !group.hidden;
+  if (group.hidden) {
+    setLocalizedText(byId('helpPauseGesture'), 'Two fingers');
+    return;
+  }
+  byId('tapToMoveRow').firstElementChild.hidden = !localPair;
+  byId('tapToMoveP2Row').hidden = !localPair;
+  for (const key of ['tapToMove', 'tapToMoveP2']) {
+    const tap = playerPreference(key);
+    byId(key + 'Slide').setAttribute('aria-pressed', String(!tap));
+    byId(key + 'Tap').setAttribute('aria-pressed', String(tap));
+  }
+  const tapping = playerPreference('tapToMove') || localPair && playerPreference('tapToMoveP2');
+  byId('touchMoveNote').hidden = !tapping;
+  setLocalizedText(byId('helpPauseGesture'), localPair && tapping ? 'Two fingers on one side' : 'Two fingers');
+}
+
 function createRoyalHelp() {
   const content = document.createElement('div');
   content.id = 'fullControlHelp';
@@ -635,6 +696,11 @@ function createRoyalHelp() {
       const term = document.createElement('dt'),
         definition = document.createElement('dd');
 
+      if (key === 'Drag') {
+        term.id = 'helpDrag';
+        definition.id = 'helpDragAction';
+      }
+      if (key === 'Two fingers') term.id = 'helpPauseGesture';
       if (powerupType) {
         const label = document.createElement('span');
         setLocalizedText(label, key);
@@ -651,6 +717,7 @@ function createRoyalHelp() {
       setLocalizedText(definition, description);
       list.append(term, definition);
     }
+    if (id === 'helpTouch') section.append(createTouchSwitches());
     section.append(list);
     content.append(section);
   }
@@ -772,6 +839,8 @@ function syncRoyalUi(force = false) {
   ].join('|');
   if (!force && signature === royalUiSignature) return;
   royalUiSignature = signature;
+  if (title || setup || menu || paused || galleryKind || gameOver || levelCleared || campaignCleared || bossIntroActive)
+    cancelTapGlides();
   byId('matchSetup').hidden = !setup || menu || Boolean(galleryKind);
   byId('matchMenu').hidden = !menu || Boolean(galleryKind);
   const onlineSetup = online && onlineTransportSelected;
@@ -905,13 +974,24 @@ function royalDesktopPauseVisible() {
 function updateRoyalControlHint() {
   if (typeof controlHint === 'undefined' || !controlHint || !byId('matchSetup')) return;
   const online = royalOnlineMode();
-  const touch = touchInputActive || royalPhoneViewport();
-  const move = gamepadConnected ? 'Stick / D-pad: move' : touch ? mode === 2 && !online ? 'Drag each side to move' :
-    'Drag to move' : mode === 2 && !online ? 'P1 W/S · P2 ↑/↓' : 'W/S or ↑/↓: move';
+  const touch = touchInputActive || royalPhoneViewport() || document.body.hasAttribute('data-touch-controls');
+  const localPair = mode === 2 && !online && !document.body.classList.contains('title-active');
+  syncTouchSwitches(localPair);
+  const primaryTap = playerPreference('tapToMove');
+  const secondaryTap = localPair && playerPreference('tapToMoveP2');
+  let move = localPair ? 'P1 W/S · P2 ↑/↓' : 'W/S or ↑/↓: move';
+  if (gamepadConnected) move = 'Stick / D-pad: move';
+  else if (touch) {
+    if (localPair && primaryTap !== secondaryTap) {
+      move = primaryTap ? 'P1 Tap · P2 Drag' : 'P1 Drag · P2 Tap';
+    } else move = primaryTap ? 'Tap to move' : localPair ? 'Drag each side to move' : 'Drag to move';
+  }
   const manualServe = waitingForServe && !pointServeCountdownActive();
   const action = gamepadConnected ? manualServe ? 'A: serve' : 'Start: pause' : touch ? manualServe ?
     'Tap: serve' : 'Two fingers: pause' : manualServe ? 'Space: serve' : 'P: pause';
-  royalText(controlHint, onlineMatchFlowBlocksPlay() ? '' : online && !lanConnected ? 'Menu (M)' : move + ' · ' + action);
+  const hint = touch && !gamepadConnected && manualServe && (primaryTap || secondaryTap) ?
+    action : move + ' · ' + action;
+  royalText(controlHint, onlineMatchFlowBlocksPlay() ? '' : online && !lanConnected ? 'Menu (M)' : hint);
   for (const [id, current] of [
       ['helpKeyboard', !gamepadConnected && !touch],
       ['helpController', gamepadConnected],

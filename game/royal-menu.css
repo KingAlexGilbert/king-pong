@@ -1425,6 +1425,46 @@ body.royal-panel-open .match-footer #controlHint {
   min-width: 0;
 }
 
+#helpTouch dl {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+}
+
+.touch-switch {
+  display: flex;
+  align-items: stretch;
+  margin-bottom: 10px;
+}
+
+.touch-switch span {
+  align-self: center;
+  margin-right: 8px;
+  font-size: 12px;
+  color: #dec7f0;
+}
+
+.touch-switch button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.touch-switch button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 1px;
+  z-index: 1;
+}
+
+#touchMoveNote {
+  color: #e8decb;
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.match-card .touch-switch button[aria-pressed="true"]:enabled,
 .match-rule-options button[aria-pressed="true"],
 #onlinePowerups[aria-pressed="true"] {
   background: #191006;

@@ -2645,6 +2645,46 @@ body.royal-panel-open .match-footer #controlHint {
   min-width: 0;
 }
 
+#helpTouch dl {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+}
+
+.touch-switch {
+  display: flex;
+  align-items: stretch;
+  margin-bottom: 10px;
+}
+
+.touch-switch span {
+  align-self: center;
+  margin-right: 8px;
+  font-size: 12px;
+  color: #dec7f0;
+}
+
+.touch-switch button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.touch-switch button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 1px;
+  z-index: 1;
+}
+
+#touchMoveNote {
+  color: #e8decb;
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.match-card .touch-switch button[aria-pressed="true"]:enabled,
 .match-rule-options button[aria-pressed="true"],
 #onlinePowerups[aria-pressed="true"] {
   background: #191006;
@@ -3000,7 +3040,7 @@ body:has(#browserFullscreen) .match-bar { box-sizing: border-box; }
 </style>
 </head>
 
-<body class="menus-hidden title-active"><canvas id="game" width="640" height="480"
+<body class="menus-hidden title-active" data-touch-controls><canvas id="game" width="640" height="480"
     aria-label="King Pong game field"></canvas><button type="button" class="menu-toggle" id="menuToggle" aria-pressed="false" title="Show top and bottom menus">Menu</button><button type="button" class="title-jump-toggle" id="titleJumpButton" title="Return to title screen/main menu">Title Screen</button><button type="button" class="play-info-toggle" id="playInfoToggle" aria-pressed="true" title="Hide goal/course info">Hide Goal Info</button>
   <div class="battery-indicator unavailable" id="batteryIndicator" aria-live="polite" role="img"
     aria-label="Battery level unavailable" title="Battery level unavailable">
@@ -8416,6 +8456,10 @@ Object.entries({
 }));
 
 Object.entries({
+  'Slide to move': ['Desliza para mover','Glisser pour bouger','Zum Bewegen wischen','Deslize para mover','Scorri per muovere','Veeg om te bewegen','スライドで移動','밀어서 이동','滑动移动'],
+  'Tap to move': ['Toca para mover','Toucher pour bouger','Zum Bewegen tippen','Toque para mover','Tocca per muovere','Tik om te bewegen','タップで移動','탭하여 이동','点按移动'],
+  'Tap the height you want during a rally.': ['Durante el juego, toca a la altura deseada.','Pendant l’échange, touchez la hauteur voulue.','Tippe im Ballwechsel auf die gewünschte Höhe.','Durante a troca, toque na altura desejada.','Durante lo scambio, tocca all’altezza desiderata.','Tik tijdens de rally op de gewenste hoogte.','ラリー中に移動したい高さをタップします。','랠리 중 원하는 높이를 탭하세요.','回合中点按想要的高度。'],
+  'Two fingers on one side': ['Dos dedos en un lado','Deux doigts du même côté','Zwei Finger auf einer Seite','Dois dedos no mesmo lado','Due dita sullo stesso lato','Twee vingers aan één kant','同じ側に指2本','한쪽에 두 손가락','同侧双指'],
   'Rematch': ['Revancha','Revanche','Revanche','Revanche','Rivincita','Rematch','再戦','재대결','再战'],
   'YOU WON!': ['¡GANASTE!','VOUS AVEZ GAGNÉ !','DU HAST GEWONNEN!','VOCÊ VENCEU!','HAI VINTO!','JE HEBT GEWONNEN!','あなたの勝ち！','승리했습니다!','你赢了！'],
   'YOU LOST!': ['¡PERDISTE!','VOUS AVEZ PERDU !','DU HAST VERLOREN!','VOCÊ PERDEU!','HAI PERSO!','JE HEBT VERLOREN!','あなたの負け！','패배했습니다!','你输了！'],
@@ -11438,6 +11482,55 @@ function paddleForTouchSide(side) {
   return side === "right" ? right : left;
 }
 
+// A guest owns the right paddle but uses this device's primary preference.
+// Only two people sharing one screen need a separate P2 setting.
+function tapToMoveEnabled(side) {
+  return playerPreference(side === 'right' && mode === 2 && !royalOnlineMode() ? 'tapToMoveP2' : 'tapToMove');
+}
+
+const TAP_SLOP_PX = 16;
+const TAP_STEP = 3 * PADDLE_SPEED; // 20 ticks at 60 Hz to cross the full 416-unit range.
+const tapGlides = new Set();
+
+function stopTapGlide(side) {
+  if (tapGlides.delete(side)) touchPaddleTargets[side] = null;
+}
+
+function cancelTapGlides() {
+  for (const side of tapGlides) stopTapGlide(side);
+  for (const touch of activeTouchPointers.values()) touch.canTapMove = false;
+}
+
+function canTapMoveNow() {
+  return !paused && !hasResumeCountdown() && !creditsActive && !bossIntroActive &&
+    !gameOver && !levelCleared && !campaignCleared && !customPreviewActive &&
+    (!waitingForServe || pointServeCountdownActive()) && (mode !== 2 || !onlineGameBlocked) &&
+    !document.body.classList.contains('title-active') && !royalInputModal() &&
+    !galleryKind && byId('matchMenu').hidden;
+}
+
+// Keep one destination per paddle after release. Use the normal local/guest
+// input path so the host still enforces the same limit as slide controls.
+function prepareTapGlides(pads, networked) {
+  const bounds = visiblePlayfieldBounds();
+  for (const side of tapGlides) {
+    const primary = networked || side === 'left';
+    const arrows = side === 'right' || mode !== 2 || networked;
+    if ((primary && (keys.has('w') || keys.has('W') || keys.has('s') || keys.has('S'))) ||
+        (arrows && (keys.has('ArrowUp') || keys.has('ArrowDown'))) ||
+        gamepadVertical(pads[primary ? 0 : 1])) {
+      stopTapGlide(side);
+      continue;
+    }
+    const goal = clamp(touchPaddleTargets[side], bounds.top, bounds.bottom - PADDLE_H);
+    touchPaddleTargets[side] = goal;
+    // Wait for the host to catch up to prediction before releasing a guest's input.
+    const actual = networked && side === 'right' ? guestSnapshots[guestSnapshots.length - 1]?.view.right.y : null;
+    if (paddleForTouchSide(side).y === goal && (actual == null || Math.abs(actual - goal) < 0.01))
+      stopTapGlide(side);
+  }
+}
+
 function touchTravelDistance(touch) {
   return Math.hypot((touch.endClientX ?? touch.startClientX) - touch.startClientX, (touch.endClientY ?? touch
     .startClientY) - touch.startClientY);
@@ -11450,6 +11543,13 @@ function beginTwoFingerTapCandidate() {
   }
   if (activeTouchPointers.size !== 2) return;
   const touches = Array.from(activeTouchPointers.entries());
+  // Two local players can tap opposite halves at the same time. A two-finger
+  // gesture on one half still pauses, and pause/resume stays unchanged for Slide.
+  const first = touches[0][1], second = touches[1][1];
+  if (first.side !== second.side && (first.canTapMove || second.canTapMove)) {
+    twoFingerTapCandidate = null;
+    return;
+  }
   const startGap = Math.abs(touches[0][1].startTime - touches[1][1].startTime);
   const bothStationary = touches.every(([, touch]) => touchTravelDistance(touch) <= TWO_FINGER_TAP_MAX_MOVEMENT_PX);
   if (startGap > TWO_FINGER_TAP_MAX_START_GAP_MS || !bothStationary) {
@@ -11507,8 +11607,8 @@ function cancelTwoFingerTapPointer(pointerId) {
 }
 
 function refreshTouchPaddleTargets() {
-  touchPaddleTargets.left = null;
-  touchPaddleTargets.right = null;
+  if (!tapGlides.has('left')) touchPaddleTargets.left = null;
+  if (!tapGlides.has('right')) touchPaddleTargets.right = null;
   if (paused) {
     for (const touch of activeTouchPointers.values()) {
       const paddle = paddleForTouchSide(touch.side);
@@ -11518,6 +11618,7 @@ function refreshTouchPaddleTargets() {
     return;
   }
   for (const touch of activeTouchPointers.values()) {
+    if (touch.tapMode) continue;
     const deltaY = touch.y - touch.startGameY;
     const targetY = touch.startPaddleY + deltaY * TOUCH_DRAG_GAIN;
     touchPaddleTargets[touch.side] = clamp(targetY, 0, H - PADDLE_H);
@@ -11525,11 +11626,8 @@ function refreshTouchPaddleTargets() {
 }
 
 function shouldServeFromTouchTap(touch) {
-  const dx = touch.endClientX - touch.startClientX;
-  const dy = touch.endClientY - touch.startClientY;
-  const distance = Math.hypot(dx, dy);
   const elapsed = performance.now() - touch.startTime;
-  return distance < 16 && elapsed < 330 && (waitingForServe || levelCleared || campaignCleared || gameOver);
+  return touchTravelDistance(touch) < TAP_SLOP_PX && elapsed < 330 && (waitingForServe || levelCleared || campaignCleared || gameOver);
 }
 
 function handleCanvasPointerDown(e) {
@@ -11542,7 +11640,10 @@ function handleCanvasPointerDown(e) {
   const point = canvasPointFromClient(e.clientX, e.clientY);
   const touchSide = sideForTouchPoint(point);
   const touchPaddle = paddleForTouchSide(touchSide);
+  const tapMode = tapToMoveEnabled(touchSide);
   activeTouchPointers.set(e.pointerId, {
+    tapMode,
+    canTapMove: tapMode && canTapMoveNow(),
     side: touchSide,
     x: point.x,
     y: point.y,
@@ -11572,6 +11673,7 @@ function handleCanvasPointerMove(e) {
   touch.y = point.y;
   touch.endClientX = e.clientX;
   touch.endClientY = e.clientY;
+  if (touch.canTapMove && touchTravelDistance(touch) >= TAP_SLOP_PX) touch.canTapMove = false;
   updateTwoFingerTapCandidate(e.pointerId, e.clientX, e.clientY);
   refreshTouchPaddleTargets();
 }
@@ -11587,7 +11689,12 @@ function handleCanvasPointerUp(e) {
   const consumedByTwoFingerTap = finishTwoFingerTapPointer(e.pointerId, e.clientX, e.clientY);
   activeTouchPointers.delete(e.pointerId);
   refreshTouchPaddleTargets();
-  if (!consumedByTwoFingerTap && shouldServeFromTouchTap(touch)) {
+  if (consumedByTwoFingerTap) return;
+  if (touch.canTapMove && canTapMoveNow() && touchTravelDistance(touch) < TAP_SLOP_PX) {
+    const bounds = visiblePlayfieldBounds();
+    touchPaddleTargets[touch.side] = clamp(touch.startGameY - PADDLE_H / 2, bounds.top, bounds.bottom - PADDLE_H);
+    tapGlides.add(touch.side);
+  } else if (shouldServeFromTouchTap(touch)) {
     requestServeOrContinue();
   }
 }
@@ -13641,6 +13748,7 @@ function startTwoPlayerMode(restart = true, showLevelPicker = true) {
 }
 
 function resetPaddles() {
+  cancelTapGlides();
   const centeredY = visiblePlayfieldCenterY() - PADDLE_H / 2;
   left.y = centeredY;
   right.y = centeredY;
@@ -17947,6 +18055,8 @@ const PLAYER_PREFERENCE_DEFAULTS = Object.freeze({
   originalBossMusic: true,
   showConnectionType: false,
   playInfoVisible: true,
+  tapToMove: false,
+  tapToMoveP2: false,
   matchRuleId: 'classic',
   royalPowerupsEnabled: true,
   multiplayerPaddle: null,
@@ -18616,6 +18726,67 @@ function royalPowerupHelpIcon(type) {
   return icon;
 }
 
+function createTouchSwitches() {
+  const group = document.createElement('div');
+  group.id = 'touchSwitches';
+  group.hidden = true;
+  for (const [key, player] of [['tapToMove', 'P1'], ['tapToMoveP2', 'P2']]) {
+    const row = document.createElement('div');
+    row.className = 'touch-switch';
+    row.id = key + 'Row';
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', player + ' · ' + localizeText('Mobile / Touch'));
+    const label = document.createElement('span');
+    label.textContent = player;
+    row.append(label);
+    for (const tap of [false, true]) {
+      const button = royalButton(key + (tap ? 'Tap' : 'Slide'), tap ? 'Tap to move' : 'Slide to move', () => {
+        if (playerPreference(key) === tap) return;
+        clearHeldInput();
+        savePlayerPreference(key, tap);
+        updateRoyalControlHint();
+      });
+      row.append(button);
+    }
+    group.append(row);
+  }
+  const note = document.createElement('p');
+  note.id = 'touchMoveNote';
+  setLocalizedText(note, 'Tap the height you want during a rally.');
+  group.append(note);
+  // Some WebViews report no touch points until the user touches the screen.
+  function detectTouch(event) {
+    if (event.pointerType !== 'touch') return;
+    document.body.dataset.touchControls = '';
+    window.removeEventListener('pointerdown', detectTouch, true);
+    updateRoyalControlHint();
+  }
+  if (!navigator.maxTouchPoints && !document.body.hasAttribute('data-touch-controls'))
+    window.addEventListener('pointerdown', detectTouch, true);
+  return group;
+}
+
+function syncTouchSwitches(localPair) {
+  const group = byId('touchSwitches');
+  if (!group) return;
+  group.hidden = !(navigator.maxTouchPoints > 0 || document.body.hasAttribute('data-touch-controls'));
+  byId('helpDrag').hidden = byId('helpDragAction').hidden = !group.hidden;
+  if (group.hidden) {
+    setLocalizedText(byId('helpPauseGesture'), 'Two fingers');
+    return;
+  }
+  byId('tapToMoveRow').firstElementChild.hidden = !localPair;
+  byId('tapToMoveP2Row').hidden = !localPair;
+  for (const key of ['tapToMove', 'tapToMoveP2']) {
+    const tap = playerPreference(key);
+    byId(key + 'Slide').setAttribute('aria-pressed', String(!tap));
+    byId(key + 'Tap').setAttribute('aria-pressed', String(tap));
+  }
+  const tapping = playerPreference('tapToMove') || localPair && playerPreference('tapToMoveP2');
+  byId('touchMoveNote').hidden = !tapping;
+  setLocalizedText(byId('helpPauseGesture'), localPair && tapping ? 'Two fingers on one side' : 'Two fingers');
+}
+
 function createRoyalHelp() {
   const content = document.createElement('div');
   content.id = 'fullControlHelp';
@@ -18658,6 +18829,11 @@ function createRoyalHelp() {
       const term = document.createElement('dt'),
         definition = document.createElement('dd');
 
+      if (key === 'Drag') {
+        term.id = 'helpDrag';
+        definition.id = 'helpDragAction';
+      }
+      if (key === 'Two fingers') term.id = 'helpPauseGesture';
       if (powerupType) {
         const label = document.createElement('span');
         setLocalizedText(label, key);
@@ -18674,6 +18850,7 @@ function createRoyalHelp() {
       setLocalizedText(definition, description);
       list.append(term, definition);
     }
+    if (id === 'helpTouch') section.append(createTouchSwitches());
     section.append(list);
     content.append(section);
   }
@@ -18795,6 +18972,8 @@ function syncRoyalUi(force = false) {
   ].join('|');
   if (!force && signature === royalUiSignature) return;
   royalUiSignature = signature;
+  if (title || setup || menu || paused || galleryKind || gameOver || levelCleared || campaignCleared || bossIntroActive)
+    cancelTapGlides();
   byId('matchSetup').hidden = !setup || menu || Boolean(galleryKind);
   byId('matchMenu').hidden = !menu || Boolean(galleryKind);
   const onlineSetup = online && onlineTransportSelected;
@@ -18928,13 +19107,24 @@ function royalDesktopPauseVisible() {
 function updateRoyalControlHint() {
   if (typeof controlHint === 'undefined' || !controlHint || !byId('matchSetup')) return;
   const online = royalOnlineMode();
-  const touch = touchInputActive || royalPhoneViewport();
-  const move = gamepadConnected ? 'Stick / D-pad: move' : touch ? mode === 2 && !online ? 'Drag each side to move' :
-    'Drag to move' : mode === 2 && !online ? 'P1 W/S · P2 ↑/↓' : 'W/S or ↑/↓: move';
+  const touch = touchInputActive || royalPhoneViewport() || document.body.hasAttribute('data-touch-controls');
+  const localPair = mode === 2 && !online && !document.body.classList.contains('title-active');
+  syncTouchSwitches(localPair);
+  const primaryTap = playerPreference('tapToMove');
+  const secondaryTap = localPair && playerPreference('tapToMoveP2');
+  let move = localPair ? 'P1 W/S · P2 ↑/↓' : 'W/S or ↑/↓: move';
+  if (gamepadConnected) move = 'Stick / D-pad: move';
+  else if (touch) {
+    if (localPair && primaryTap !== secondaryTap) {
+      move = primaryTap ? 'P1 Tap · P2 Drag' : 'P1 Drag · P2 Tap';
+    } else move = primaryTap ? 'Tap to move' : localPair ? 'Drag each side to move' : 'Drag to move';
+  }
   const manualServe = waitingForServe && !pointServeCountdownActive();
   const action = gamepadConnected ? manualServe ? 'A: serve' : 'Start: pause' : touch ? manualServe ?
     'Tap: serve' : 'Two fingers: pause' : manualServe ? 'Space: serve' : 'P: pause';
-  royalText(controlHint, onlineMatchFlowBlocksPlay() ? '' : online && !lanConnected ? 'Menu (M)' : move + ' · ' + action);
+  const hint = touch && !gamepadConnected && manualServe && (primaryTap || secondaryTap) ?
+    action : move + ' · ' + action;
+  royalText(controlHint, onlineMatchFlowBlocksPlay() ? '' : online && !lanConnected ? 'Menu (M)' : hint);
   for (const [id, current] of [
       ['helpKeyboard', !gamepadConnected && !touch],
       ['helpController', gamepadConnected],
@@ -19427,15 +19617,21 @@ function installMultiplayerSafety() {
     onlineManualLanSelected = false;
     byId('classicLanDialog').hidden = true;
   }, true);
-  // Clamp the result of the existing movement code, only for networked paddles.
-  // This also bounds combined keyboard/gamepad input and touch targets for both players.
+  // Limit local tap glides only. Networked play caps every input source,
+  // including combined keyboard/gamepad input, at the original shared speed.
   const updatePaddles = updatePlayerPaddles;
-  window.updatePlayerPaddles = (...args) => {
+  window.updatePlayerPaddles = (pads = getConnectedGamepads()) => {
     const networked = mode === 2 && (isLanHostActive() || isLanGuestActive());
-    const previous = [left.y, right.y]; updatePaddles(...args);
+    if (tapGlides.size) prepareTapGlides(pads, networked);
+    const previousLeft = left.y, previousRight = right.y;
+    updatePaddles(pads);
+    if (!networked && tapGlides.size) {
+      if (tapGlides.has('left')) left.y = clamp(left.y, previousLeft - TAP_STEP, previousLeft + TAP_STEP);
+      if (tapGlides.has('right')) right.y = clamp(right.y, previousRight - TAP_STEP, previousRight + TAP_STEP);
+    }
     if (networked) {
-      left.y = clamp(left.y, previous[0] - PADDLE_SPEED, previous[0] + PADDLE_SPEED);
-      right.y = clamp(right.y, previous[1] - PADDLE_SPEED, previous[1] + PADDLE_SPEED);
+      left.y = clamp(left.y, previousLeft - PADDLE_SPEED, previousLeft + PADDLE_SPEED);
+      right.y = clamp(right.y, previousRight - PADDLE_SPEED, previousRight + PADDLE_SPEED);
       clampPaddleToVisiblePlayfield(left); clampPaddleToVisiblePlayfield(right);
     }
   };
@@ -20117,6 +20313,7 @@ function loop(timestamp) {
 
 function clearHeldInput() {
   keys.clear();
+  tapGlides.clear();
   activeTouchPointers.clear();
   touchPaddleTargets.left = null;
   touchPaddleTargets.right = null;
