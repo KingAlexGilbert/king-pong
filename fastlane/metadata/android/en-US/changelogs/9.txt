@@ -1,0 +1,4 @@
+- Optional Touch-to-move controls (off by default), alongside existing drag controls.
+- Mouse dragging now works alongside keyboard controls on desktop.
+- Improved input handling and multiplayer responsiveness.
+- Performance optimizations, security hardening, and stability improvements.

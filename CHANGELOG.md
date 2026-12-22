@@ -1,5 +1,15 @@
 # Changelog
 
+## King Pong v2.0.1 — Controls, Performance, and Security
+
+- Added an optional Touch-to-move setting on touchscreen devices, disabled by default. Drag-to-move remains available with either setting.
+- Added permanent mouse drag-to-move controls on desktop alongside keyboard controls.
+- Improved gesture handling and device-specific control settings while preserving paddle speed limits.
+- Optimized multiplayer latency and responsiveness, rendering, and redundant code.
+- Hardened input validation, connection handling, lifecycle cleanup, and network metadata handling.
+- Expanded control and movement fairness tests and improved browser test infrastructure.
+- Updated Android build tooling.
+
 ## King Pong v2.0.0 — Online Multiplayer, UI Overhaul, and MORE!
 
 ### Online Multiplayer
